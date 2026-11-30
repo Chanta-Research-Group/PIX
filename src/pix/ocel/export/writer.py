@@ -278,11 +278,7 @@ def export_ocel(
             output_size = os.fstat(stream.fileno()).st_size
 
         phase = "roundtrip"
-        imported = import_ocel(
-            stage,
-            format=selected,
-            strict=selected == "ocel20-sqlite",
-        )
+        imported = import_ocel(stage, format=selected)
         if not imported.valid or imported.canonical_digest != digest:
             raise ExportError(
                 "roundtrip_failed",

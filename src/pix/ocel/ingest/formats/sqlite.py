@@ -94,12 +94,15 @@ def _read_document(
     _require_dynamic_tables(tables, "event", event_maps)
     _require_dynamic_tables(tables, "object", object_maps)
 
-    event_types = _read_type_declarations(
+    event_types, event_string_remapped, _ = _read_type_declarations(
         connection, kind="event", mappings=event_maps, policy=policy
     )
-    object_types, attributeless_tables = _read_type_declarations(
-        connection, kind="object", mappings=object_maps, policy=policy
+    object_types, object_string_remapped, attributeless_tables = (
+        _read_type_declarations(
+            connection, kind="object", mappings=object_maps, policy=policy
+        )
     )
+    string_type_remapped = event_string_remapped + object_string_remapped
     e2o = _read_e2o(connection)
     o2o = _read_o2o(connection)
     events = _read_events(connection, event_maps, e2o)
@@ -109,14 +112,16 @@ def _read_document(
     _require_relation_sources(e2o, events, "event_object", "event")
     _require_relation_sources(o2o, objects, "object_object", "object")
     sqlite_transformations: list[Transformation] = []
-    if not policy.strict:
+    if string_type_remapped:
         sqlite_transformations.append(
             Transformation(
                 code="sqlite_physical_attribute_type_as_string",
                 message=(
-                    "Declared SQLite attribute columns as string values to align "
-                    "with the OCEL 2.0 JSON and XML logical type metadata."
+                    "Declared "
+                    f"{string_type_remapped} SQLite attribute column(s) as string "
+                    "to align with OCEL 2.0 JSON and XML logical type metadata."
                 ),
+                count=string_type_remapped,
             )
         )
     if attributeless_tables:
@@ -241,8 +246,9 @@ def _read_type_declarations(
     kind: str,
     mappings: dict[str, str],
     policy: ImportPolicy,
-) -> list[dict[str, object]] | tuple[list[dict[str, object]], set[str]]:
+) -> tuple[list[dict[str, object]], int, set[str]]:
     attributeless_tables: set[str] = set()
+    string_type_remapped = 0
     declarations: list[dict[str, object]] = []
     for logical, physical in mappings.items():
         table = f"{kind}_{physical}"
@@ -262,16 +268,17 @@ def _read_type_declarations(
         for name, declared_type in columns.items():
             if name in fixed or name in _EVENT_METADATA_COLUMNS:
                 continue
-            attributes.append(
-                {
-                    "name": name,
-                    "type": _map_sql_type(declared_type, table, name, policy),
-                }
-            )
+            physical = _physical_sqlite_value_type(declared_type, table, name)
+            mapped = _map_sqlite_value_type(physical, policy)
+            if (
+                policy.sqlite_attribute_types_as_string
+                and not policy.strict
+                and physical not in ("string", "boolean")
+            ):
+                string_type_remapped += 1
+            attributes.append({"name": name, "type": mapped})
         declarations.append({"name": logical, "attributes": attributes})
-    if kind == "object":
-        return declarations, attributeless_tables
-    return declarations
+    return declarations, string_type_remapped, attributeless_tables
 
 
 def _object_fixed_columns(
@@ -512,17 +519,8 @@ def _require_columns(
         )
 
 
-def _map_sql_type(
-    declared: Any,
-    table: str,
-    column: str,
-    policy: ImportPolicy,
-) -> str:
+def _physical_sqlite_value_type(declared: Any, table: str, column: str) -> str:
     normalized = str(declared).strip().upper()
-    if not policy.strict:
-        if "BOOL" in normalized:
-            return "boolean"
-        return "string"
     if any(token in normalized for token in ("CHAR", "CLOB", "TEXT")):
         return "string"
     if any(token in normalized for token in ("DATE", "TIME")):
@@ -538,6 +536,14 @@ def _map_sql_type(
         f"Column '{table}.{column}' has unsupported type '{declared}'.",
         (table, column),
     )
+
+
+def _map_sqlite_value_type(physical: str, policy: ImportPolicy) -> str:
+    if policy.sqlite_attribute_types_as_string and not policy.strict:
+        if physical == "boolean":
+            return "boolean"
+        return "string"
+    return physical
 
 
 def _quote(identifier: str) -> str:

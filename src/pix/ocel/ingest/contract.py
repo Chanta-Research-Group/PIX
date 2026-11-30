@@ -45,6 +45,7 @@ class ImportPolicy:
     """Evidence-preserving compatibility controls for OCEL 2.0 source import."""
 
     strict: bool = False
+    sqlite_attribute_types_as_string: bool = False
 
 
 class ImportStage(str, Enum):

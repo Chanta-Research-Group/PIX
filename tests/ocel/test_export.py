@@ -154,11 +154,7 @@ class ExportTests(unittest.TestCase):
                 path = self.directory / f"log.{suffix}"
                 source = rich_log()
                 result = export_ocel(source, path, format=fmt)
-                restored = import_ocel(
-                    path,
-                    format=fmt,
-                    strict=fmt == "sqlite",
-                ).require_ocel()
+                restored = import_ocel(path, format=fmt).require_ocel()
                 self.assert_rich_semantics(restored)
                 self.assertEqual(
                     result.source_canonical_digest, canonical_digest(source)
@@ -189,11 +185,7 @@ class ExportTests(unittest.TestCase):
                 with self.subTest(format=fmt, schema=index):
                     path = self.directory / f"empty-{index}.{fmt}"
                     export_ocel(log, path, format=fmt)
-                    restored = import_ocel(
-                        path,
-                        format=fmt,
-                        strict=fmt == "sqlite",
-                    ).require_ocel()
+                    restored = import_ocel(path, format=fmt).require_ocel()
                     self.assertEqual(restored.events, ())
                     self.assertEqual(restored.objects, ())
                     self.assertEqual(canonical_digest(restored), canonical_digest(log))
@@ -565,11 +557,7 @@ class ExportTests(unittest.TestCase):
         for fmt in ("json", "xml", "sqlite"):
             first, second = self.directory / f"a.{fmt}", self.directory / f"b.{fmt}"
             initial = export_ocel(rich_log(), first, format=fmt)
-            imported = import_ocel(
-                first,
-                format=fmt,
-                strict=fmt == "sqlite",
-            ).require_ocel()
+            imported = import_ocel(first).require_ocel()
             self.assertIsNotNone(imported.import_info)
             exported = export_ocel(imported, second, format=fmt)
             self.assertEqual(

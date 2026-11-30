@@ -83,6 +83,7 @@ def import_ocel(
     *,
     format: ImportFormat | str | None = None,
     strict: bool = False,
+    sqlite_attribute_types_as_string: bool = False,
 ) -> ImportResult:
     """Import an OCEL source and preserve all available diagnostic evidence."""
 
@@ -154,7 +155,10 @@ def import_ocel(
             )
         if family is not None:
             detected_format = ImportFormat(family)
-    policy = ImportPolicy(strict=strict)
+    policy = ImportPolicy(
+        strict=strict,
+        sqlite_attribute_types_as_string=sqlite_attribute_types_as_string,
+    )
 
     if detected_format not in _LOADERS and detected_format not in _EXTENDED_LOADERS:
         return _failure(
@@ -234,10 +238,16 @@ def read_ocel(
     *,
     format: ImportFormat | str | None = None,
     strict: bool = False,
+    sqlite_attribute_types_as_string: bool = False,
 ) -> OCEL:
     """Return a valid canonical OCEL or raise an evidence-carrying error."""
 
-    ocel = import_ocel(source, format=format, strict=strict).require_ocel()
+    ocel = import_ocel(
+        source,
+        format=format,
+        strict=strict,
+        sqlite_attribute_types_as_string=sqlite_attribute_types_as_string,
+    ).require_ocel()
     for warning in ocel.warnings:
         if warning.code == "timezone_assumed_utc":
             runtime_warnings.warn(
