@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from pix.ocel.build import BuildResult
-from pix.ocel.ingest.contract import ImportStage, ImportStatus, Transformation
+from pix.ocel.ingest.contract import ImportPolicy, ImportStage, ImportStatus, Transformation
 from pix.ocel.ingest.formats._sqlite_source import standalone_database_issue
 from pix.ocel.ingest.formats.common import (
     AdapterFailure,
@@ -28,9 +28,15 @@ _CORE_TABLES = {
 }
 _EVENT_FIXED_COLUMNS = {"ocel_id", "ocel_time"}
 _OBJECT_FIXED_COLUMNS = {"ocel_id", "ocel_time", "ocel_changed_field"}
+_EVENT_METADATA_COLUMNS = frozenset({"ocel:activity"})
+_OBJECT_ATTRIBUTELESS_FIXED_COLUMNS = {"ocel_id"}
+_DEFAULT_NULL_OBJECT_TIME = "1970-01-01T00:00:00Z"
 
 
-def load(path: Path) -> tuple[BuildResult, tuple[Transformation, ...]]:
+def load(
+    path: Path,
+    policy: ImportPolicy | None = None,
+) -> tuple[BuildResult, tuple[Transformation, ...]]:
     """Read and map an OCEL 2.0 SQLite database in read-only mode."""
 
     issue = standalone_database_issue(path)
@@ -41,6 +47,7 @@ def load(path: Path) -> tuple[BuildResult, tuple[Transformation, ...]]:
             code="unsupported_sqlite_journal",
             message=issue,
         )
+    active_policy = policy if policy is not None else ImportPolicy()
     connection: sqlite3.Connection | None = None
     try:
         uri = f"{path.resolve().as_uri()}?mode=ro"
@@ -49,7 +56,7 @@ def load(path: Path) -> tuple[BuildResult, tuple[Transformation, ...]]:
         connection.execute("PRAGMA query_only = ON")
         connection.execute("PRAGMA trusted_schema = OFF")
         connection.execute("BEGIN")
-        document = _read_document(connection)
+        document, sqlite_transformations = _read_document(connection, active_policy)
     except sqlite3.DatabaseError as exc:
         raise syntax_failure(
             "invalid_sqlite",
@@ -59,10 +66,16 @@ def load(path: Path) -> tuple[BuildResult, tuple[Transformation, ...]]:
         if connection is not None:
             connection.close()
 
-    return map_document(document, encoding=ValueEncoding.SQLITE)
+    build_result, transformations = map_document(
+        document, encoding=ValueEncoding.SQLITE, policy=active_policy
+    )
+    return build_result, sqlite_transformations + transformations
 
 
-def _read_document(connection: sqlite3.Connection) -> dict[str, list[object]]:
+def _read_document(
+    connection: sqlite3.Connection,
+    policy: ImportPolicy,
+) -> tuple[dict[str, list[object]], tuple[Transformation, ...]]:
     tables = {
         row["name"]
         for row in connection.execute(
@@ -81,22 +94,60 @@ def _read_document(connection: sqlite3.Connection) -> dict[str, list[object]]:
     _require_dynamic_tables(tables, "event", event_maps)
     _require_dynamic_tables(tables, "object", object_maps)
 
-    event_types = _read_type_declarations(connection, kind="event", mappings=event_maps)
-    object_types = _read_type_declarations(
-        connection, kind="object", mappings=object_maps
+    event_types = _read_type_declarations(
+        connection, kind="event", mappings=event_maps, policy=policy
+    )
+    object_types, attributeless_tables = _read_type_declarations(
+        connection, kind="object", mappings=object_maps, policy=policy
     )
     e2o = _read_e2o(connection)
     o2o = _read_o2o(connection)
     events = _read_events(connection, event_maps, e2o)
-    objects = _read_objects(connection, object_maps, o2o)
+    objects, null_time_count = _read_objects(
+        connection, object_maps, o2o, attributeless_tables, policy
+    )
     _require_relation_sources(e2o, events, "event_object", "event")
     _require_relation_sources(o2o, objects, "object_object", "object")
+    sqlite_transformations: list[Transformation] = []
+    if not policy.strict:
+        sqlite_transformations.append(
+            Transformation(
+                code="sqlite_physical_attribute_type_as_string",
+                message=(
+                    "Declared SQLite attribute columns as string values to align "
+                    "with the OCEL 2.0 JSON and XML logical type metadata."
+                ),
+            )
+        )
+    if attributeless_tables:
+        sqlite_transformations.append(
+            Transformation(
+                code="sqlite_attributeless_object_table",
+                message=(
+                    "Read object type table(s) without ocel_time or "
+                    f"ocel_changed_field: {', '.join(sorted(attributeless_tables))}."
+                ),
+                count=len(attributeless_tables),
+            )
+        )
+    if null_time_count:
+        sqlite_transformations.append(
+            Transformation(
+                code="sqlite_null_object_attribute_time",
+                message=(
+                    "Represented "
+                    f"{null_time_count} object attribute assignments with a NULL "
+                    f"SQLite ocel_time at {_DEFAULT_NULL_OBJECT_TIME}."
+                ),
+                count=null_time_count,
+            )
+        )
     return {
         "eventTypes": event_types,
         "objectTypes": object_types,
         "events": events,
         "objects": objects,
-    }
+    }, tuple(sqlite_transformations)
 
 
 def _require_relation_sources(
@@ -189,28 +240,64 @@ def _read_type_declarations(
     *,
     kind: str,
     mappings: dict[str, str],
-) -> list[dict[str, object]]:
-    fixed = _EVENT_FIXED_COLUMNS if kind == "event" else _OBJECT_FIXED_COLUMNS
+    policy: ImportPolicy,
+) -> list[dict[str, object]] | tuple[list[dict[str, object]], set[str]]:
+    attributeless_tables: set[str] = set()
     declarations: list[dict[str, object]] = []
     for logical, physical in mappings.items():
         table = f"{kind}_{physical}"
         columns = _columns(connection, table)
-        missing = sorted(fixed.difference(columns))
-        if missing:
+        if kind == "object":
+            fixed = _object_fixed_columns(columns, policy, table, attributeless_tables)
+        else:
+            fixed = _EVENT_FIXED_COLUMNS
+            missing = sorted(fixed.difference(columns))
+            if missing:
+                raise schema_failure(
+                    "missing_sqlite_column",
+                    f"Table '{table}' is missing column(s): {', '.join(missing)}.",
+                    (table,),
+                )
+        attributes = []
+        for name, declared_type in columns.items():
+            if name in fixed or name in _EVENT_METADATA_COLUMNS:
+                continue
+            attributes.append(
+                {
+                    "name": name,
+                    "type": _map_sql_type(declared_type, table, name, policy),
+                }
+            )
+        declarations.append({"name": logical, "attributes": attributes})
+    if kind == "object":
+        return declarations, attributeless_tables
+    return declarations
+
+
+def _object_fixed_columns(
+    columns: dict[str, str],
+    policy: ImportPolicy,
+    table: str,
+    attributeless_tables: set[str],
+) -> set[str]:
+    if set(columns) <= _OBJECT_ATTRIBUTELESS_FIXED_COLUMNS:
+        if policy.strict:
+            missing = sorted(_OBJECT_FIXED_COLUMNS.difference(columns))
             raise schema_failure(
                 "missing_sqlite_column",
                 f"Table '{table}' is missing column(s): {', '.join(missing)}.",
                 (table,),
             )
-        attributes = []
-        for name, declared_type in columns.items():
-            if name in fixed:
-                continue
-            attributes.append(
-                {"name": name, "type": _map_sql_type(declared_type, table, name)}
-            )
-        declarations.append({"name": logical, "attributes": attributes})
-    return declarations
+        attributeless_tables.add(table)
+        return _OBJECT_ATTRIBUTELESS_FIXED_COLUMNS
+    missing = sorted(_OBJECT_FIXED_COLUMNS.difference(columns))
+    if missing:
+        raise schema_failure(
+            "missing_sqlite_column",
+            f"Table '{table}' is missing column(s): {', '.join(missing)}.",
+            (table,),
+        )
+    return _OBJECT_FIXED_COLUMNS
 
 
 def _read_events(
@@ -247,7 +334,9 @@ def _read_events(
         attributes = [
             {"name": name, "value": row[name]}
             for name in row.keys()
-            if name not in _EVENT_FIXED_COLUMNS and row[name] is not None
+            if name not in _EVENT_FIXED_COLUMNS
+            and name not in _EVENT_METADATA_COLUMNS
+            and row[name] is not None
         ]
         events.append(
             {
@@ -265,9 +354,12 @@ def _read_objects(
     connection: sqlite3.Connection,
     mappings: dict[str, str],
     relationships: dict[str, list[dict[str, object]]],
-) -> list[dict[str, object]]:
+    attributeless_tables: set[str],
+    policy: ImportPolicy,
+) -> tuple[list[dict[str, object]], int]:
     _require_columns(connection, "object", {"ocel_id", "ocel_type"})
     objects: list[dict[str, object]] = []
+    total_null_time = 0
     for root in connection.execute(
         "SELECT ocel_id, ocel_type FROM object ORDER BY rowid"
     ):
@@ -281,8 +373,14 @@ def _read_objects(
                 ("object", str(object_id)),
             )
         table = f"object_{physical}"
+        columns = _columns(connection, table)
+        order = (
+            "rowid"
+            if table in attributeless_tables or "ocel_time" not in columns
+            else "ocel_time"
+        )
         rows = connection.execute(
-            f"SELECT * FROM {_quote(table)} WHERE ocel_id = ? ORDER BY ocel_time",
+            f"SELECT * FROM {_quote(table)} WHERE ocel_id = ? ORDER BY {order}",
             (object_id,),
         ).fetchall()
         if not rows:
@@ -292,7 +390,10 @@ def _read_objects(
                 (table, str(object_id)),
             )
         attributes: list[dict[str, object]] = []
+        null_time_count = 0
         for row in rows:
+            if table in attributeless_tables:
+                continue
             changed = row["ocel_changed_field"]
             if changed is not None and changed not in row.keys():
                 raise mapping_failure(
@@ -308,11 +409,24 @@ def _read_objects(
             for name in names:
                 if row[name] is None:
                     continue
+                assigned_time = row["ocel_time"]
+                if assigned_time is None:
+                    if policy.strict:
+                        raise mapping_failure(
+                            "null_object_attribute_time",
+                            (
+                                f"Object '{object_id}' attribute '{name}' has a NULL "
+                                "SQLite ocel_time."
+                            ),
+                            (table, str(object_id), name),
+                        )
+                    null_time_count += 1
+                    assigned_time = _DEFAULT_NULL_OBJECT_TIME
                 attributes.append(
                     {
                         "name": name,
                         "value": row[name],
-                        "time": row["ocel_time"],
+                        "time": assigned_time,
                     }
                 )
         objects.append(
@@ -323,7 +437,8 @@ def _read_objects(
                 "relationships": relationships.get(object_id, []),
             }
         )
-    return objects
+        total_null_time += null_time_count
+    return objects, total_null_time
 
 
 def _read_e2o(
@@ -397,8 +512,17 @@ def _require_columns(
         )
 
 
-def _map_sql_type(declared: Any, table: str, column: str) -> str:
+def _map_sql_type(
+    declared: Any,
+    table: str,
+    column: str,
+    policy: ImportPolicy,
+) -> str:
     normalized = str(declared).strip().upper()
+    if not policy.strict:
+        if "BOOL" in normalized:
+            return "boolean"
+        return "string"
     if any(token in normalized for token in ("CHAR", "CLOB", "TEXT")):
         return "string"
     if any(token in normalized for token in ("DATE", "TIME")):

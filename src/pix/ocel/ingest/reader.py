@@ -15,6 +15,7 @@ from pix.ocel.canonical import canonical_digest
 from pix.ocel.ingest.contract import (
     ImportFormat,
     ImportIssue,
+    ImportPolicy,
     ImportResult,
     ImportStage,
     ImportStatus,
@@ -30,7 +31,10 @@ from pix.ocel.model import OCEL
 from pix.ocel.report import Level
 
 Source: TypeAlias = str | os.PathLike[str]
-Loader: TypeAlias = Callable[[Path], tuple[BuildResult, tuple[Transformation, ...]]]
+Loader: TypeAlias = Callable[
+    [Path, ImportPolicy],
+    tuple[BuildResult, tuple[Transformation, ...]],
+]
 
 _LOADERS: dict[ImportFormat, Loader] = {
     ImportFormat.OCEL20_JSON: json_adapter.load,
@@ -78,6 +82,7 @@ def import_ocel(
     source: Source,
     *,
     format: ImportFormat | str | None = None,
+    strict: bool = False,
 ) -> ImportResult:
     """Import an OCEL source and preserve all available diagnostic evidence."""
 
@@ -149,6 +154,8 @@ def import_ocel(
             )
         if family is not None:
             detected_format = ImportFormat(family)
+    policy = ImportPolicy(strict=strict)
+
     if detected_format not in _LOADERS and detected_format not in _EXTENDED_LOADERS:
         return _failure(
             source=source_text,
@@ -165,12 +172,13 @@ def import_ocel(
     try:
         if detected_format in _LOADERS:
             loader = _LOADERS[detected_format]
+            build_result, transformations = loader(path, policy)
         else:
             module, function = _EXTENDED_LOADERS[detected_format]
             loader = getattr(
                 import_module(f"pix.ocel.ingest.formats.{module}"), function
             )
-        build_result, transformations = loader(path)
+            build_result, transformations = loader(path)
     except AdapterFailure as exc:
         return _failure(
             source=source_text,
@@ -184,7 +192,7 @@ def import_ocel(
             source_size=source_size,
         )
 
-    import_issues, read_warnings = _timezone_warnings(transformations)
+    import_issues, read_warnings = _conversion_profile(transformations)
     import_info = _import_info(
         source=source_text,
         format=detected_format,
@@ -225,10 +233,11 @@ def read_ocel(
     source: Source,
     *,
     format: ImportFormat | str | None = None,
+    strict: bool = False,
 ) -> OCEL:
     """Return a valid canonical OCEL or raise an evidence-carrying error."""
 
-    ocel = import_ocel(source, format=format).require_ocel()
+    ocel = import_ocel(source, format=format, strict=strict).require_ocel()
     for warning in ocel.warnings:
         if warning.code == "timezone_assumed_utc":
             runtime_warnings.warn(
@@ -293,36 +302,40 @@ def _source_evidence(path: Path) -> tuple[str, int, bytes]:
     return digest.hexdigest(), size, magic
 
 
-def _timezone_warnings(
+def _conversion_profile(
     transformations: tuple[Transformation, ...],
 ) -> tuple[tuple[ImportIssue, ...], tuple[OCELWarning, ...]]:
-    assumed_count = _transformation_count(
-        transformations,
+    warning_codes = (
         "timezone_assumed_utc",
+        "string_value_from_nonstring",
+        "merged_duplicate_object_attribute",
+        "sqlite_attributeless_object_table",
+        "sqlite_null_object_attribute_time",
+        "sqlite_physical_attribute_type_as_string",
     )
-    if not assumed_count:
-        return (), ()
-    message = (
-        f"Assumed UTC for {assumed_count} timestamp values that did not contain "
-        "timezone information. Inspect log.timezone_info for details."
-    )
-    return (
-        (
+    issues: list[ImportIssue] = []
+    warnings: list[OCELWarning] = []
+    for code in warning_codes:
+        count = _transformation_count(transformations, code)
+        if not count:
+            continue
+        transformation = next(item for item in transformations if item.code == code)
+        issues.append(
             ImportIssue(
                 stage=ImportStage.PROFILE,
-                code="timezone_assumed_utc",
-                message=message,
+                code=code,
+                message=transformation.message,
                 level=Level.WARNING,
-            ),
-        ),
-        (
+            )
+        )
+        warnings.append(
             OCELWarning(
-                code="timezone_assumed_utc",
-                message=message,
-                count=assumed_count,
-            ),
-        ),
-    )
+                code=code,
+                message=transformation.message,
+                count=count,
+            )
+        )
+    return tuple(issues), tuple(warnings)
 
 
 def _import_info(
