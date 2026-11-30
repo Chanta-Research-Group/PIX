@@ -772,6 +772,41 @@ def _finalize_object_attributes(
     return tuple(kept)
 
 
+def _declared_string_from_primitive(value: object) -> str:
+    """Render JSON/SQLite primitives as deterministic declared-string text.
+
+    Integers use decimal notation without exponent. Finite floats use fixed-point
+    decimal without exponent when the value round-trips through the chosen width;
+    integral floats always include a ``.0`` fractional suffix. Booleans use JSON
+    literals ``true`` and ``false``.
+    """
+
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return f"{value:d}"
+    if isinstance(value, float) and math.isfinite(value):
+        if value == 0.0:
+            return "-0.0" if math.copysign(1.0, value) < 0 else "0.0"
+        negative = value < 0
+        absolute = abs(value)
+        if absolute == math.floor(absolute) and absolute < 1e16:
+            body = f"{int(absolute)}.0"
+        else:
+            body: str | None = None
+            for digits in range(1, 17):
+                candidate = f"{absolute:.{digits}f}"
+                if float(candidate) == absolute:
+                    body = candidate.rstrip("0").rstrip(".")
+                    if "." not in body:
+                        body = f"{body}.0"
+                    break
+            if body is None:
+                body = format(absolute, ".15g")
+        return f"-{body}" if negative else body
+    raise TypeError("unsupported primitive for declared-string coercion")
+
+
 def _map_string_value(
     value: object,
     at: tuple[str, ...],
@@ -786,15 +821,16 @@ def _map_string_value(
                 "Declared string attributes require textual values in strict mode.",
                 at,
             )
-        if isinstance(value, bool):
+        if isinstance(value, (bool, int, float)):
             context.string_coercion_count += 1
-            return "true" if value else "false"
-        if isinstance(value, int):
-            context.string_coercion_count += 1
-            return str(value)
-        if isinstance(value, float) and math.isfinite(value):
-            context.string_coercion_count += 1
-            return str(value)
+            try:
+                return _declared_string_from_primitive(value)
+            except TypeError as exc:
+                raise mapping_failure(
+                    "string_required",
+                    "Expected a string value.",
+                    at,
+                ) from exc
     raise mapping_failure("string_required", "Expected a string value.", at)
 
 
