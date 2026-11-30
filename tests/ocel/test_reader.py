@@ -20,7 +20,7 @@ def _document() -> dict[str, object]:
         "eventTypes": [
             {
                 "name": "create",
-                "attributes": [{"name": "amount", "type": "float"}],
+                "attributes": [{"name": "amount", "type": "string"}],
             }
         ],
         "objectTypes": [
@@ -34,7 +34,7 @@ def _document() -> dict[str, object]:
                 "id": "e1",
                 "type": "create",
                 "time": "2026-08-22T10:00:00Z",
-                "attributes": [{"name": "amount", "value": 12.5}],
+                "attributes": [{"name": "amount", "value": "12.5"}],
                 "relationships": [
                     {"objectId": "o1", "qualifier": "target"},
                     {"objectId": "o1", "qualifier": "audit"},
@@ -84,7 +84,7 @@ def _write_xml(path: Path) -> None:
   </object-types>
   <event-types>
     <event-type name="create"><attributes>
-      <attribute name="amount" type="float"/>
+      <attribute name="amount" type="string"/>
     </attributes></event-type>
   </event-types>
   <objects>
@@ -127,7 +127,7 @@ CREATE TABLE object_object (
     ocel_source_id TEXT, ocel_target_id TEXT, ocel_qualifier TEXT
 );
 CREATE TABLE event_create (
-    ocel_id TEXT, ocel_time TIMESTAMP, amount REAL
+    ocel_id TEXT, ocel_time TIMESTAMP, amount TEXT
 );
 CREATE TABLE object_order (
     ocel_id TEXT,
@@ -140,7 +140,7 @@ INSERT INTO object_map_type VALUES ('order', 'order');
 INSERT INTO event VALUES ('e1', 'create');
 INSERT INTO object VALUES ('o1', 'order'), ('o2', 'order');
 INSERT INTO event_create VALUES (
-    'e1', '2026-08-22T10:00:00Z', 12.5
+    'e1', '2026-08-22T10:00:00Z', '12.5'
 );
 INSERT INTO object_order VALUES
     ('o1', '1970-01-01T00:00:00Z', NULL, 'new'),

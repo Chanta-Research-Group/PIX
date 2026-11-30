@@ -174,12 +174,38 @@ if result.canonical_digest is not None:
 Different JSON, XML, and SQLite files may have different source hashes while
 producing the same canonical digest when they represent the same OCEL.
 
+## Standard OCEL 2.0 log compatibility
+
+`import_ocel(..., strict=False)` (the default) applies an evidence-preserving
+compatibility policy for the official OCEL 2.0 logs on ocel-standard.org:
+
+- JSON and SQLite sources may supply numeric or boolean primitives for declared
+  string attributes; these values are normalized to canonical string form, and
+  the digest matches the XML representation of the same logical text.
+- SQLite object type tables that store only `ocel_id` are read without
+  `ocel_time` / `ocel_changed_field`, with a profile warning.
+- SQLite object attribute rows with `NULL` `ocel_time` are represented at
+  `1970-01-01T00:00:00Z` with a profile warning.
+- Duplicate object attribute assignments that share name, value, and UTC instant
+  but differ only in timezone notation are merged; differing values are still
+  rejected.
+
+Every conversion is recorded in `ImportResult.transformations` and surfaced as
+profile warnings on `ImportResult.import_issues`. Call `import_ocel(...,
+strict=True)` to reject these repairs.
+
+Declared attribute types remain part of the canonical OCEL model. Non-strict
+SQLite import declares attribute columns as string-valued when the physical SQL
+type would otherwise diverge from the official JSON/XML metadata, so cross-format
+digest equality is preserved.
+
+Verify the nine official Logistics, Order Management, and Procure-to-Pay files
+with `python tools/check_ocel_standard_logs.py`.
+
 ## Current compatibility boundary
 
-PIX automatically handles supported timestamp representations but does not
-silently deduplicate attributes, remove dangling relations, synthesize missing
-objects, or discard invalid records. Such behavior requires a separately
-defined, evidence-preserving compatibility policy.
+Beyond the standard-log profile above, PIX does not silently remove dangling
+relations, synthesize missing objects, or discard invalid records.
 
 Passing schema validation alone does not establish semantic validity. Use the
 `ImportResult` and its semantic report when onboarding a new producer or export
