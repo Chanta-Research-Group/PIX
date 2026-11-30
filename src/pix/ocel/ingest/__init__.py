@@ -3,6 +3,7 @@
 from pix.ocel.ingest.contract import (
     ImportFormat,
     ImportIssue,
+    ImportPolicy,
     ImportResult,
     ImportStage,
     ImportStatus,
@@ -17,6 +18,7 @@ from pix.ocel.ingest.reader import (
 )
 
 __all__ = [
+    "ImportPolicy",
     "ImportFormat",
     "ImportIssue",
     "ImportResult",

@@ -13,6 +13,7 @@ from pix.ocel.export import ExportError, ExportIssue, ExportResult, export_ocel
 from pix.ocel.ingest import (
     ImportFormat,
     ImportIssue,
+    ImportPolicy,
     ImportResult,
     ImportStage,
     ImportStatus,
@@ -59,6 +60,7 @@ __all__ = [
     "ExportResult",
     "ImportFormat",
     "ImportIssue",
+    "ImportPolicy",
     "ImportResult",
     "ImportStage",
     "ImportStatus",

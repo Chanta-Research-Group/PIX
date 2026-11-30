@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from pix.ocel.build import BuildResult
-from pix.ocel.ingest.contract import Transformation
+from pix.ocel.ingest.contract import ImportPolicy, Transformation
 from pix.ocel.ingest.formats.common import (
     ValueEncoding,
     map_document,
@@ -18,7 +18,10 @@ from pix.ocel.ingest.formats.common import (
 )
 
 
-def load(path: Path) -> tuple[BuildResult, tuple[Transformation, ...]]:
+def load(
+    path: Path,
+    policy: ImportPolicy | None = None,
+) -> tuple[BuildResult, tuple[Transformation, ...]]:
     """Parse and map one OCEL 2.0 JSON file."""
 
     try:
@@ -43,7 +46,7 @@ def load(path: Path) -> tuple[BuildResult, tuple[Transformation, ...]]:
     except (OSError, EOFError) as exc:
         raise syntax_failure("unreadable_json", str(exc)) from exc
 
-    return map_document(document, encoding=ValueEncoding.JSON)
+    return map_document(document, encoding=ValueEncoding.JSON, policy=policy)
 
 
 def _open_binary(path: Path) -> BinaryIO:
