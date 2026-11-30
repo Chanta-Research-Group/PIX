@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from decimal import Decimal
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -775,35 +776,32 @@ def _finalize_object_attributes(
 def _declared_string_from_primitive(value: object) -> str:
     """Render JSON/SQLite primitives as deterministic declared-string text.
 
-    Integers use decimal notation without exponent. Finite floats use fixed-point
-    decimal without exponent when the value round-trips through the chosen width;
-    integral floats always include a ``.0`` fractional suffix. Booleans use JSON
-    literals ``true`` and ``false``.
+    Integers use decimal notation. Finite floats use the shortest IEEE-754
+    ``repr``, expanded losslessly through ``Decimal`` into plain fixed-point text
+    without an exponent; trailing fractional zeros are stripped while integral
+    floats keep a ``.0`` suffix. Booleans use JSON literals ``true`` and
+    ``false``. Non-finite floats cannot be coerced.
     """
 
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
         return f"{value:d}"
-    if isinstance(value, float) and math.isfinite(value):
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise TypeError("non-finite float cannot be coerced to declared string")
         if value == 0.0:
             return "-0.0" if math.copysign(1.0, value) < 0 else "0.0"
-        negative = value < 0
-        absolute = abs(value)
-        if absolute == math.floor(absolute) and absolute < 1e16:
-            body = f"{int(absolute)}.0"
+        plain = format(Decimal(repr(value)), "f")
+        sign = "-" if plain.startswith("-") else ""
+        body = plain[1:] if sign else plain
+        if "." in body:
+            integer_part, fraction = body.split(".", 1)
+            fraction = fraction.rstrip("0")
+            body = f"{integer_part}.0" if not fraction else f"{integer_part}.{fraction}"
         else:
-            body: str | None = None
-            for digits in range(1, 17):
-                candidate = f"{absolute:.{digits}f}"
-                if float(candidate) == absolute:
-                    body = candidate.rstrip("0").rstrip(".")
-                    if "." not in body:
-                        body = f"{body}.0"
-                    break
-            if body is None:
-                body = format(absolute, ".15g")
-        return f"-{body}" if negative else body
+            body = f"{body}.0"
+        return f"{sign}{body}"
     raise TypeError("unsupported primitive for declared-string coercion")
 
 
@@ -826,6 +824,12 @@ def _map_string_value(
             try:
                 return _declared_string_from_primitive(value)
             except TypeError as exc:
+                if "non-finite float" in str(exc):
+                    raise mapping_failure(
+                        "nonfinite_declared_string_value",
+                        "Declared string attributes cannot use non-finite numbers.",
+                        at,
+                    ) from exc
                 raise mapping_failure(
                     "string_required",
                     "Expected a string value.",

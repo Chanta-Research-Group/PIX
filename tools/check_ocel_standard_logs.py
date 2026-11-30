@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Download and verify the nine official OCEL 2.0 standard logs."""
+"""Download and verify the nine official OCEL 2.0 standard logs.
+
+Imports with ``sqlite_attribute_types_as_string=True`` (default here) to assert
+cross-format digest parity. Default physical SQLite imports remain valid but are
+not compared across formats in this tool.
+"""
 
 from __future__ import annotations
 

@@ -194,31 +194,38 @@ strict import records the assumption, and `read_ocel` may still emit
 ### Declared-string coercion from JSON/SQLite primitives
 
 When the declared OCEL type is `string` but the JSON literal or SQLite cell is a
-primitive, PIX coerces using a fixed rule (no Python `str()` / `repr()`):
+primitive, PIX coerces using a lossless fixed rule:
 
 | source value | stored string |
 | --- | --- |
 | integer `42` | `"42"` |
-| float `5.0` | `"5.0"` |
+| float `1.0` | `"1.0"` |
 | float `0.00001` | `"0.00001"` |
+| float `0.30000000000000004` | `"0.30000000000000004"` |
+| float `1e-20` | `"0.00000000000000000001"` |
 | float `1e9` | `"1000000000.0"` |
 | boolean `true` | `"true"` |
 | boolean `false` | `"false"` |
 
-Integers use decimal notation. Finite floats use fixed-point decimal without an
-exponent whenever the value round-trips at the chosen precision; whole-number
-floats always keep a `.0` suffix. Booleans use lowercase JSON literals (`"true"` /
-`"false"`), never `"True"`. XML text that already matches these strings shares the
-same canonical digest as coerced JSON or SQLite.
+Integers use decimal notation. Finite floats take Python's shortest `repr`, expand
+it exactly with `decimal.Decimal`, and render plain fixed-point text without an
+exponent; trailing fractional zeros are stripped, while integral floats keep a `.0`
+suffix (for example `1e9` → `"1000000000.0"`). Non-finite JSON numbers are already
+rejected at parse time; non-finite SQLite REAL cells fail with
+`nonfinite_declared_string_value`. Booleans use lowercase JSON literals. Two
+different IEEE-754 floats always produce different strings under this rule. XML
+text that already matches the stored string shares the same canonical digest.
 
-### SQLite repairs (OCEL 2.0 §3 object tables, §6 timed attributes)
+### SQLite repairs (OCEL 2.0 §3 initial value, §6 object tables)
 
-- **Attribute-less object tables** (`ocel_id` only): accepted with
+- **Attribute-less object tables** (`ocel_id` only, OCEL 2.0 §6): accepted with
   `sqlite_attributeless_object_table` when not `strict=True`.
-- **`NULL` `ocel_time` on object attribute rows**: represented at
-  `1970-01-01T00:00:00Z` with `sqlite_null_object_attribute_time`. This applies to
-  the initial/base row and to any change row whose `ocel_time` is `NULL` between
-  other rows—the repair is per row, not only for the first assignment.
+- **`NULL` `ocel_time` on object attribute rows** (OCEL 2.0 §3 initial / time-0):
+  represented at `1970-01-01T00:00:00Z` with `sqlite_null_object_attribute_time`.
+  This applies to the base row and to any change row whose `ocel_time` is `NULL`,
+  including rows between other timed changes. Assigning those rows to the initial
+  instant can change the chronological order of an object's attribute history
+  relative to the raw SQLite row order.
 - Two assignments for the same object attribute at the same UTC instant with
   **different** values remain rejected (including two rows both mapped to the
   epoch via `NULL` or explicit `1970-01-01T00:00:00Z`).
@@ -248,8 +255,12 @@ By default, SQLite import keeps physical SQL column types (INTEGER, REAL, TIME,
 and so on) as in v0.5.1. For Zenodo standard logs, pass
 `import_ocel(..., sqlite_attribute_types_as_string=True)` so INTEGER/REAL/TIME
 columns are declared as OCEL `string` and cell values use the coercion table
-above—`tools/check_ocel_standard_logs.py` enables this by default for cross-format
-digest checks.
+above.
+
+`tools/check_ocel_standard_logs.py` and the scheduled CI workflow enable that
+opt-in flag. They verify cross-format digest equality under logical string typing,
+not default physical SQLite typing (default-mode SQLite digests are intentionally
+not compared there).
 
 Verify the nine official Logistics, Order Management, and Procure-to-Pay files
 with `python tools/check_ocel_standard_logs.py`.

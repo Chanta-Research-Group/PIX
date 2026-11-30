@@ -15,4 +15,5 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e .
+      # Enables sqlite_attribute_types_as_string for cross-format digest parity only.
       - run: python tools/check_ocel_standard_logs.py --cache "${{ runner.temp }}/ocel-standard-logs"

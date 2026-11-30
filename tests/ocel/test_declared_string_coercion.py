@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import math
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
-from pix.ocel import ImportStatus, import_ocel
+from pix.ocel import import_ocel
 from pix.ocel.ingest.formats.common import _declared_string_from_primitive
 
 
@@ -17,13 +19,43 @@ from pix.ocel.ingest.formats.common import _declared_string_from_primitive
         (5, "5"),
         (5.0, "5.0"),
         (0.00001, "0.00001"),
-        (1e9, "1000000000.0"),
+        (1.0, "1.0"),
         (True, "true"),
         (False, "false"),
+        (0.30000000000000004, "0.30000000000000004"),
+        (1e-20, "0.00000000000000000001"),
     ],
 )
-def test_declared_string_primitive_rendering(value: object, expected: str) -> None:
+def test_declared_string_primitive_rendering(
+    value: object,
+    expected: str,
+) -> None:
     assert _declared_string_from_primitive(value) == expected
+
+
+def test_declared_string_large_integral_float() -> None:
+    assert _declared_string_from_primitive(1e9) == "1000000000.0"
+
+
+def test_declared_string_2p5e300_lossless_plain_decimal() -> None:
+    value = 2.5e300
+    text = _declared_string_from_primitive(value)
+    assert "e" not in text.lower()
+    assert text.endswith(".0")
+    assert float(Decimal(text)) == value
+
+
+def test_distinct_floats_never_collide() -> None:
+    left = _declared_string_from_primitive(0.30000000000000004)
+    right = _declared_string_from_primitive(0.3)
+    assert left != right
+    assert left == "0.30000000000000004"
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_nonfinite_float_coercion_rejected(value: float) -> None:
+    with pytest.raises(TypeError, match="non-finite"):
+        _declared_string_from_primitive(value)
 
 
 def _write_json(path: Path, value: object) -> None:
