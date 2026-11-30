@@ -23,6 +23,7 @@ _LOGS: tuple[tuple[str, int, str], ...] = (
     ("procure_to_pay.sqlite", 24331871, "b75d29e9cb4c897ca89a9744a0dd992e9b95bff2e04e44a9fee790785c32d4d5"),
     ("procure_to_pay.xml", 24331871, "4e92c277b97e1e58ea528589faef286e210e2ddb7a95507b67da14426bdb5e2a"),
 )
+_FORMATS_PER_LOG = frozenset({"json", "sqlite", "xml"})
 
 
 def _sha256(path: Path) -> str:
@@ -63,28 +64,25 @@ def _load_or_fetch(
     return path
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--cache",
-        type=Path,
-        default=Path(".cache/ocel-standard-logs"),
-        help="Directory for downloaded logs (not committed).",
-    )
-    parser.add_argument("--refresh", action="store_true", help="Re-download all files.")
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Print results as JSON instead of a table.",
-    )
-    args = parser.parse_args(argv)
-
+def _import_rows(
+    cache: Path,
+    *,
+    refresh: bool,
+    sqlite_attribute_types_as_string: bool,
+) -> tuple[list[dict[str, object]], dict[str, dict[str, str | None]], bool]:
     rows: list[dict[str, object]] = []
     by_log: dict[str, dict[str, str | None]] = {}
+    digest_match = True
 
     for name, record_id, expected_sha256 in _LOGS:
-        path = _load_or_fetch(name, record_id, expected_sha256, args.cache, refresh=args.refresh)
-        result = import_ocel(path)
+        path = _load_or_fetch(
+            name, record_id, expected_sha256, cache, refresh=refresh
+        )
+        suffix = name.rsplit(".", 1)[-1]
+        result = import_ocel(
+            path,
+            sqlite_attribute_types_as_string=sqlite_attribute_types_as_string,
+        )
         log_name = name.rsplit(".", 1)[0]
         digest = (
             result.canonical_digest.identifier.split(":")[-1]
@@ -94,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
         warnings = sum(
             1 for issue in result.import_issues if issue.level.value == "warning"
         )
-        by_log.setdefault(log_name, {})[name.rsplit(".", 1)[-1]] = digest
+        by_log.setdefault(log_name, {})[suffix] = digest
         rows.append(
             {
                 "file": name,
@@ -105,19 +103,69 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
 
-    digest_match = True
     for log_name, digests in by_log.items():
-        values = {value for value in digests.values() if value is not None}
-        digest_match = digest_match and len(values) == 1
+        if set(digests) != _FORMATS_PER_LOG:
+            digest_match = False
+            continue
+        values = tuple(digests[fmt] for fmt in sorted(_FORMATS_PER_LOG))
+        if any(value is None for value in values) or len(set(values)) != 1:
+            digest_match = False
+
+    return rows, by_log, digest_match
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--cache",
+        type=Path,
+        default=Path(".cache/ocel-standard-logs"),
+        help="Directory for downloaded logs (not committed).",
+    )
+    parser.add_argument("--refresh", action="store_true", help="Re-download all files.")
+    parser.add_argument(
+        "--sqlite-attribute-types-as-string",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Enable SQLite logical string typing for cross-format parity "
+            "(default: enabled)."
+        ),
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print results as JSON instead of a table.",
+    )
+    args = parser.parse_args(argv)
+
+    rows, by_log, digest_match = _import_rows(
+        args.cache,
+        refresh=args.refresh,
+        sqlite_attribute_types_as_string=args.sqlite_attribute_types_as_string,
+    )
 
     if args.json:
         print(
             json.dumps(
-                {"rows": rows, "digestMatchByLog": by_log, "allLogsMatch": digest_match},
+                {
+                    "sqliteAttributeTypesAsString": (
+                        args.sqlite_attribute_types_as_string
+                    ),
+                    "rows": rows,
+                    "digestMatchByLog": by_log,
+                    "allLogsMatch": digest_match,
+                },
                 indent=2,
             )
         )
     else:
+        mode = (
+            "sqlite_logical_string=on"
+            if args.sqlite_attribute_types_as_string
+            else "sqlite_logical_string=off"
+        )
+        print(f"mode: {mode}")
         print("file\tstatus\twarnings\tconversion_records\tdigest")
         for row in rows:
             print(
