@@ -16,7 +16,7 @@ from typing import BinaryIO
 from xml.etree import ElementTree as ET
 
 from pix.ocel.build import BuildResult
-from pix.ocel.ingest.contract import Transformation
+from pix.ocel.ingest.contract import ImportPolicy, Transformation
 from pix.ocel.ingest.formats.common import (
     ValueEncoding,
     map_document,
@@ -89,7 +89,10 @@ _RECORDS = {
 }
 
 
-def load(path: Path) -> tuple[BuildResult, tuple[Transformation, ...]]:
+def load(
+    path: Path,
+    policy: ImportPolicy | None = None,
+) -> tuple[BuildResult, tuple[Transformation, ...]]:
     """Validate every XML path before mapping, releasing completed record trees."""
 
     document: dict[str, list[object]] = {name: [] for name in _RECORDS.values()}
@@ -150,7 +153,9 @@ def load(path: Path) -> tuple[BuildResult, tuple[Transformation, ...]]:
     except (OSError, EOFError) as exc:
         raise syntax_failure("unreadable_xml", str(exc)) from exc
 
-    result, transformations = map_document(document, encoding=ValueEncoding.XML)
+    result, transformations = map_document(
+        document, encoding=ValueEncoding.XML, policy=policy
+    )
     profile = Transformation(
         code="xml_structural_profile",
         message=f"Validated structural profile {XML_PROFILE}; reference XSD not run.",

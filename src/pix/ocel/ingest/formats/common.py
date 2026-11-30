@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any
 
 from pix.ocel.build import BuildResult, build
-from pix.ocel.ingest.contract import ImportStage, ImportStatus, Transformation
+from pix.ocel.ingest.contract import ImportPolicy, ImportStage, ImportStatus, Transformation
 from pix.ocel.model import (
     E2O,
     O2O,
@@ -96,15 +96,19 @@ def mapping_failure(
 @dataclass(slots=True)
 class _MappingContext:
     encoding: ValueEncoding
+    policy: ImportPolicy = field(default_factory=ImportPolicy)
     timezone_normalization_count: int = 0
     legacy_timestamp_count: int = 0
     assumed_utc_count: int = 0
+    string_coercion_count: int = 0
+    merged_duplicate_attribute_count: int = 0
 
 
 def map_document(
     document: object,
     *,
     encoding: ValueEncoding,
+    policy: ImportPolicy | None = None,
 ) -> tuple[BuildResult, tuple[Transformation, ...]]:
     """Map one parsed OCEL 2.0 document without repair or record removal."""
 
@@ -115,7 +119,8 @@ def map_document(
         allowed={"eventTypes", "objectTypes", "events", "objects"},
         at=(),
     )
-    context = _MappingContext(encoding=encoding)
+    active_policy = policy if policy is not None else ImportPolicy()
+    context = _MappingContext(encoding=encoding, policy=active_policy)
 
     event_types, event_schemas = _map_types(
         _require_list(root["eventTypes"], ("eventTypes",)),
@@ -185,6 +190,30 @@ def map_document(
                     "contain timezone information."
                 ),
                 count=context.assumed_utc_count,
+            )
+        )
+    if context.string_coercion_count:
+        transformations.append(
+            Transformation(
+                code="string_value_from_nonstring",
+                message=(
+                    "Represented "
+                    f"{context.string_coercion_count} declared string attribute "
+                    "values from JSON or SQLite primitives using canonical text."
+                ),
+                count=context.string_coercion_count,
+            )
+        )
+    if context.merged_duplicate_attribute_count:
+        transformations.append(
+            Transformation(
+                code="merged_duplicate_object_attribute",
+                message=(
+                    "Merged "
+                    f"{context.merged_duplicate_attribute_count} duplicate object "
+                    "attribute assignments that shared name, value, and UTC instant."
+                ),
+                count=context.merged_duplicate_attribute_count,
             )
         )
     return result, tuple(transformations)
@@ -324,12 +353,16 @@ def _map_objects(
         object_id = _require_nonblank_text(item["id"], at + ("id",))
         object_type = _require_nonblank_text(item["type"], at + ("type",))
         schema = schemas.get(object_type, {})
-        attributes = _map_attributes(
-            item.get("attributes", []),
-            schema=schema,
+        attributes = _finalize_object_attributes(
+            _map_attributes(
+                item.get("attributes", []),
+                schema=schema,
+                context=context,
+                at=at + ("attributes",),
+                object_attributes=True,
+            ),
             context=context,
             at=at + ("attributes",),
-            object_attributes=True,
         )
         try:
             objects.append(Object(object_id, object_type, attributes))
@@ -409,7 +442,7 @@ def _map_value(
     context: _MappingContext,
 ) -> Value:
     if expected is ValueType.STRING:
-        return _require_text(value, at)
+        return _map_string_value(value, at, context)
     if expected is ValueType.TIME:
         return _map_time(value, at, context)
     if expected is ValueType.INTEGER:
@@ -426,7 +459,7 @@ def _map_untyped_value(
     at: tuple[str, ...],
     context: _MappingContext,
 ) -> Value:
-    if context.encoding is not ValueEncoding.JSON:
+    if context.encoding is ValueEncoding.XML:
         return _require_text(value, at)
     if isinstance(value, bool):
         return value
@@ -703,6 +736,66 @@ def _map_float(
     if not math.isfinite(result):
         raise mapping_failure("float_required", "Expected a finite float value.", at)
     return result
+
+
+def _finalize_object_attributes(
+    attributes: tuple[ObjectAttr, ...],
+    *,
+    context: _MappingContext,
+    at: tuple[str, ...],
+) -> tuple[ObjectAttr, ...]:
+    """Drop duplicate object assignments with the same name, instant, and value."""
+
+    if not attributes:
+        return attributes
+    kept: list[ObjectAttr] = []
+    seen: set[tuple[str, datetime, Value]] = set()
+    merged = 0
+    for attribute in attributes:
+        instant = attribute.time.astimezone(timezone.utc)
+        key = (attribute.name, instant, attribute.value)
+        if key in seen:
+            if context.policy.strict:
+                raise mapping_failure(
+                    "duplicate_object_attribute_assignment",
+                    (
+                        f"Object attribute '{attribute.name}' repeats at the same "
+                        "UTC instant with the same value."
+                    ),
+                    at,
+                )
+            merged += 1
+            continue
+        seen.add(key)
+        kept.append(attribute)
+    context.merged_duplicate_attribute_count += merged
+    return tuple(kept)
+
+
+def _map_string_value(
+    value: object,
+    at: tuple[str, ...],
+    context: _MappingContext,
+) -> str:
+    if isinstance(value, str):
+        return _require_text(value, at)
+    if context.encoding in (ValueEncoding.JSON, ValueEncoding.SQLITE):
+        if context.policy.strict:
+            raise mapping_failure(
+                "string_required",
+                "Declared string attributes require textual values in strict mode.",
+                at,
+            )
+        if isinstance(value, bool):
+            context.string_coercion_count += 1
+            return "true" if value else "false"
+        if isinstance(value, int):
+            context.string_coercion_count += 1
+            return str(value)
+        if isinstance(value, float) and math.isfinite(value):
+            context.string_coercion_count += 1
+            return str(value)
+    raise mapping_failure("string_required", "Expected a string value.", at)
 
 
 def _map_boolean(

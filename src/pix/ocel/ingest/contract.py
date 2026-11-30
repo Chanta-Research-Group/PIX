@@ -40,6 +40,13 @@ class ImportStatus(str, Enum):
     VALID = "valid"
 
 
+@dataclass(frozen=True, slots=True)
+class ImportPolicy:
+    """Evidence-preserving compatibility controls for OCEL 2.0 source import."""
+
+    strict: bool = False
+
+
 class ImportStage(str, Enum):
     """Import stage that produced one source-facing issue."""
 
@@ -346,6 +353,7 @@ class OCELImportError(ValueError):
 
 
 __all__ = [
+    "ImportPolicy",
     "ImportFormat",
     "ImportIssue",
     "ImportResult",
