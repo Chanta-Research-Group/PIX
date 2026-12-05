@@ -33,8 +33,8 @@ S08 = "sess_00000000000000000000000000000008"
 AGENT_A = "agent-a"
 AGENT_B = "agent-b"
 ORG = "org-1"
-TERM_A = "term-a"
-TERM_B = "term-b"
+TERM_A = "boot-1::term-a"
+TERM_B = "boot-1::term-b"
 WORKTREE = "worktree-w1"
 PERSONA = "00000000-0000-4000-8000-000000000001"
 
@@ -45,7 +45,7 @@ def _links(
     agent: str,
     terminal: str,
     *,
-    worktree: bool = True,
+    worktree: bool = False,
     persona: bool = False,
 ) -> tuple[E2O, ...]:
     out = [
@@ -70,7 +70,7 @@ def _event(
     terminal: str,
     attrs: tuple[EventAttr, ...] = (),
     *,
-    worktree: bool = True,
+    worktree: bool = False,
     persona: bool = False,
 ) -> tuple[Event, tuple[E2O, ...]]:
     time = ORIGIN + timedelta(seconds=offset_seconds)
@@ -103,7 +103,18 @@ def synthetic_rows() -> list[
     ):
         attrs = blocked if act == "status_blocked" else ()
         persona = act == "session_started"
-        rows.append((eid, act, off, S01, AGENT_A, TERM_A, attrs, {"persona": persona}))
+        rows.append(
+            (
+                eid,
+                act,
+                off,
+                S01,
+                AGENT_A,
+                TERM_A,
+                attrs,
+                {"persona": persona, "worktree": True},
+            )
+        )
     # Session 2: interrupted while working
     for eid, act, off in (
         ("ev-s02-001", "session_started", 300),
@@ -184,7 +195,7 @@ def build_ocel():
             agent,
             term,
             attrs,
-            worktree=opts.get("worktree", True),
+            worktree=opts.get("worktree", False),
             persona=opts.get("persona", False),
         )
         events.append(event)
