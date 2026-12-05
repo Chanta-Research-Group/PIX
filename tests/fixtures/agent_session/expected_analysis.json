@@ -1,0 +1,74 @@
+{
+  "contract_fixture": "two_agents.ocel.json",
+  "plain_arithmetic": {
+    "event_count_total": 40,
+    "event_count_by_activity": {
+      "prompt_delivered": 1,
+      "prompt_delivery_unknown": 1,
+      "prompt_queued": 2,
+      "session_discarded": 1,
+      "session_exited": 5,
+      "session_interrupted": 1,
+      "session_resume_failed": 1,
+      "session_resumed": 1,
+      "session_started": 7,
+      "status_blocked": 2,
+      "status_cleared": 1,
+      "status_done": 2,
+      "status_error": 1,
+      "status_idle": 3,
+      "status_unknown": 3,
+      "status_working": 8
+    }
+  },
+  "pix": {
+    "ocdfg": {
+      "spec": {
+        "object_types": ["session"],
+        "qualifiers": ["subject"],
+        "tie_policy": "event_id"
+      },
+      "edges": [
+        {
+          "source_activity": "session_started",
+          "target_activity": "status_unknown",
+          "occurrence_count": 3,
+          "unique_object_count": 3,
+          "event_pair_count": 3
+        },
+        {
+          "source_activity": "status_working",
+          "target_activity": "status_blocked",
+          "occurrence_count": 2,
+          "unique_object_count": 2,
+          "event_pair_count": 2
+        }
+      ]
+    },
+    "temporal": {
+      "spec": {
+        "object_type": "session",
+        "qualifiers": ["subject"],
+        "tie_policy": "event_id"
+      },
+      "gap": {
+        "source_activity": "status_working",
+        "target_activity": "status_blocked",
+        "population_count": 2,
+        "sample_count": 2,
+        "total_microseconds": 8000000
+      }
+    },
+    "variants": {
+      "execution_spec": {
+        "method": "leading_object_nearest_type",
+        "object_types": ["session"],
+        "qualifiers": ["subject"],
+        "leading_object_type": "session",
+        "tie_policy": "event_id"
+      },
+      "execution_count": 8,
+      "variant_count": 8
+    }
+  }
+}
