@@ -75,13 +75,13 @@ def _event(
 ) -> tuple[Event, tuple[E2O, ...]]:
     time = ORIGIN + timedelta(seconds=offset_seconds)
     event = Event(eid, activity, time, attrs)
-    e2o = _links(
-        eid, session, agent, terminal, worktree=worktree, persona=persona
-    )
+    e2o = _links(eid, session, agent, terminal, worktree=worktree, persona=persona)
     return event, e2o
 
 
-def synthetic_rows() -> list[tuple[str, str, int, str, str, str, tuple[EventAttr, ...], dict]]:
+def synthetic_rows() -> list[
+    tuple[str, str, int, str, str, str, tuple[EventAttr, ...], dict]
+]:
     blocked = (
         EventAttr("blocked_kind", "permission"),
         EventAttr("status_source", "agent-reported"),
@@ -122,7 +122,13 @@ def synthetic_rows() -> list[tuple[str, str, int, str, str, str, tuple[EventAttr
         ("ev-s03-006", "status_idle", 625),
         ("ev-s03-007", "session_exited", 630),
     ):
-        attrs = blocked if act == "status_blocked" else resumed if act == "session_resumed" else ()
+        attrs = (
+            blocked
+            if act == "status_blocked"
+            else resumed
+            if act == "session_resumed"
+            else ()
+        )
         rows.append((eid, act, off, S03, AGENT_B, TERM_B, attrs, {}))
     # Session 4: unknown window
     for eid, act, off in (
