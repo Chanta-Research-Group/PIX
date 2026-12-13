@@ -5,6 +5,8 @@ interpretation engine.
 
 ## Status
 
+See [agent call analysis and online joint checks](docs/user-guide/AGENT_CALLS.md), the [agent analysis skill](skills/pix-agent-analysis/SKILL.md), and the [case-mining comparison](docs/user-guide/CASE_PROFILE_COMPARISON.md).
+
 The current usage work adds grouped trace comparison and a frequency-ranked
 [trace variant catalog](docs/user-guide/TRACE_VARIANT_CATALOG_GUIDE.md).
 
@@ -237,6 +239,10 @@ clients. Tools:
 | Tool | PIX operator |
 | --- | --- |
 | `pix_capabilities` | adapter limits, formats and operator map |
+| `pix_open_calls` / `pix_task_paths` | strict call JSONL to OCEL and task start traces |
+| `pix_analyze_recovery` / `pix_diagnose` | explicit retry chains, threshold findings and follow-up candidates |
+| `pix_object_performance` / `pix_analyze_handover` | observed predecessor timing and qualified carrier handovers |
+| `pix_detect_drift` | offline relation-count window test |
 | `pix_open_log` | `pix.io.import_log` (tables need explicit case and activity columns) |
 | `pix_project_cases` | OCEL object-to-case projection |
 | `pix_inspect` | counts, activities, start/end activities, time range |

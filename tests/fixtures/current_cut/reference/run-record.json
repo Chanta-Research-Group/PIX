@@ -35,7 +35,7 @@
     "Unknown times are allowed only with an independently justified source sequence.",
     "No policy, grants, source completeness or deployment acceptance is inferred."
   ],
-  "pix_version": "0.5.1",
+  "pix_version": "0.5.2",
   "results": {
     "batch_complete": {
       "artifact": "batch_complete.result.json",

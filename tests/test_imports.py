@@ -74,7 +74,7 @@ STRUCTURAL_MODULES = (
 
 
 def test_package_import_and_version() -> None:
-    assert pix.__version__ == "0.5.1"
+    assert pix.__version__ == "0.5.2"
 
 
 def test_public_owner_modules_import() -> None:

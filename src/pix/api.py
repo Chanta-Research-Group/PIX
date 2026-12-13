@@ -19,7 +19,7 @@ from pix.compute.model_semantics import (
     model_digest,
 )
 from pix.compute.object_bindings import enumerate_enabled_bindings
-from pix.compute.object_conformance import align_object_log
+from pix.compute.object_conformance import align_object_log, align_object_prefix
 from pix.compute.object_context import measure_object_context
 from pix.compute.ocdfg import discover_ocdfg
 from pix.compute.ocpn_discovery import discover_ocpn
@@ -130,6 +130,7 @@ __all__ = [
     "ResponseRule",
     "TimedResponseRule",
     "align_object_log",
+    "align_object_prefix",
     "discover_ocpn",
     "enumerate_enabled_bindings",
     "evaluate_constraints",

@@ -409,6 +409,78 @@ def build_server(toolbox: PixToolbox):
     def pix_release(handle: Handle) -> dict[str, Any]:
         return toolbox.release(handle)
 
+    @server.tool(
+        name="pix_open_calls",
+        description="Import strict mcp-calls/1 JSONL into an OCEL handle. No raw requests, responses or credentials.",
+        annotations=session,
+    )
+    def pix_open_calls(path: str) -> dict[str, Any]:
+        return toolbox.open_calls(path)
+
+    @server.tool(
+        name="pix_analyze_recovery",
+        description="Per-server/tool counts, timing, task repetition and explicit retry chains from pix_open_calls.",
+        annotations=read,
+    )
+    def pix_analyze_recovery(
+        handle: Handle, max_items: MaxItems = None
+    ) -> dict[str, Any]:
+        return toolbox.analyze_recovery(handle, max_items)
+
+    @server.tool(
+        name="pix_diagnose",
+        description="Test failure_rate, retry_rate, repeat_rate, pending_rate, missing_start_rate or mean_ms strictly above threshold. Set minimum denominator. Optional matched baseline and delta mode. Returns evidence and review candidates.",
+        annotations=read,
+    )
+    def pix_diagnose(
+        handle: Handle,
+        metric: str,
+        threshold: float,
+        minimum: int,
+        baseline: Handle | None = None,
+        delta: bool = False,
+        max_items: MaxItems = None,
+    ) -> dict[str, Any]:
+        return toolbox.diagnose(
+            handle, metric, threshold, minimum, baseline, delta, max_items
+        )
+
+    @server.tool(
+        name="pix_object_performance",
+        description="OCEL observed predecessor flow, sojourn and synchronization summaries, in microseconds.",
+        annotations=read,
+    )
+    def pix_object_performance(handle: Handle) -> dict[str, Any]:
+        return toolbox.object_performance(handle)
+
+    @server.tool(
+        name="pix_analyze_handover",
+        description="Qualified sent/received carrier handovers among sender/receiver or actor objects in OCEL.",
+        annotations=read,
+    )
+    def pix_analyze_handover(
+        handle: Handle, actor_type: str, carrier_type: str, max_items: MaxItems = None
+    ) -> dict[str, Any]:
+        return toolbox.handover(handle, actor_type, carrier_type, max_items)
+
+    @server.tool(
+        name="pix_detect_drift",
+        description="Offline Bose relation-count diagnostic over source-ordered cases. Unadjusted window tests, no causal claim.",
+        annotations=read,
+    )
+    def pix_detect_drift(
+        handle: Handle, sublog_size: int, window_size: int, max_items: MaxItems = None
+    ) -> dict[str, Any]:
+        return toolbox.drift(handle, sublog_size, window_size, max_items)
+
+    @server.tool(
+        name="pix_task_paths",
+        description="One case per task, one activity per tool start labelled as a JSON server/tool pair. Requires complete task IDs and unambiguous start order.",
+        annotations=session,
+    )
+    def pix_task_paths(handle: Handle) -> dict[str, Any]:
+        return toolbox.task_paths(handle)
+
     return server
 
 

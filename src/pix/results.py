@@ -107,6 +107,11 @@ def _schemas() -> dict[str, tuple[str, type, type]]:
             object_context.ObjectContextRequest,
             object_context.ObjectContextMetrics,
         ),
+        "pix.align_object_prefix": (
+            "object-prefix-alignments",
+            object_conformance.ObjectAlignmentRequest,
+            object_conformance.ObjectAlignment,
+        ),
         "pix.align_object_log": (
             "object-alignments",
             object_conformance.ObjectAlignmentRequest,
@@ -283,7 +288,8 @@ def _check_envelope(result: ComputationResult) -> None:
     elif isinstance(value, object_conformance.ObjectAlignment):
         expected_status = (
             ComputeStatus.COMPUTED
-            if value.status in ("optimal", "unreachable")
+            if result.operator_id != "pix.align_object_prefix"
+            and value.status in ("optimal", "unreachable")
             else ComputeStatus.PARTIAL
         )
         if value.cost_unit != spec.parameters.cost_mode + "_weighted_integer_cost":
