@@ -967,6 +967,7 @@ class PixToolbox:
         object_types: list[str],
         max_items: int | None = None,
         *,
+        tie_policy: str = "reject",
         top_outgoing: int | None = None,
         min_objects: int = 1,
         focus: str | None = None,
@@ -982,7 +983,9 @@ class PixToolbox:
             raise ToolError(
                 "invalid_argument", "object_types must name at least one type"
             )
-        result = discover_ocdfg(entry.value, OCDFGSpec(tuple(object_types)))
+        result = discover_ocdfg(
+            entry.value, OCDFGSpec(tuple(object_types), tie_policy=tie_policy)
+        )
         payload = _envelope(result, limit)
         if result.value is None:
             return payload

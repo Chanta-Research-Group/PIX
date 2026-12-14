@@ -108,3 +108,16 @@ Use Client and MCPServer layers to investigate shared resources separately.
    before interpreting a partial listing. Activities and boundaries keep their
    full counts. Filtering adds no shortcut edges. Observed order does not
    establish causality, especially when calls overlap.
+
+## Run-local ordering for runtime OCEL
+
+For runtime OCEL carrying a Run object, use
+`OCDFGSpec(("Task",), tie_policy="source_sequence")` or pass
+`tie_policy="source_sequence"` to `pix_discover_ocdfg`. This also works
+with TraceSpec. The default still rejects ties. Every selected event must
+reference exactly one Run and supply a nonempty string source_id and a
+positive, exactly representable integer sequence_number below 2^53.
+Only equal point timestamps in one source and Run are ordered by this
+counter. Duplicate or backwards counters per object, mixed scopes at one
+instant and overlapping uncertain times fail closed. Gaps are allowed.
+Recorded order is not causality. Plain MCP call logs lack these fields.

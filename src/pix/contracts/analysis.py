@@ -30,6 +30,10 @@ def _selection(spec: object) -> None:
         object.__setattr__(spec, "qualifiers", tuple(sorted(set(qualifiers))))
     if not isinstance(spec.tie_policy, str):
         raise TypeError("tie_policy must be str")
+    if spec.tie_policy == "source_sequence" and isinstance(spec, (TraceSpec, OCDFGSpec)):
+        if getattr(spec, "time_precision", None) is not None:
+            raise ValueError("source_sequence requires point timestamps")
+        return
     if spec.tie_policy not in ("reject", "event_id", "concurrent"):
         raise ValueError("tie_policy must be 'reject', 'event_id' or 'concurrent'")
 
@@ -44,7 +48,7 @@ class TraceSpec:
     SCHEMA_VERSION: ClassVar[str] = "1.0.0"
     object_type: str
     qualifiers: tuple[str, ...] | None = None
-    tie_policy: Literal["reject", "event_id", "concurrent"] = "reject"
+    tie_policy: Literal["reject", "event_id", "concurrent", "source_sequence"] = "reject"
     time_precision: TimePrecision | None = field(
         default=None, metadata={"wire_optional": True, "identity_omit_none": True}
     )
@@ -60,7 +64,7 @@ class OCDFGSpec:
     SCHEMA_VERSION: ClassVar[str] = "1.0.0"
     object_types: tuple[str, ...]
     qualifiers: tuple[str, ...] | None = None
-    tie_policy: Literal["reject", "event_id", "concurrent"] = "reject"
+    tie_policy: Literal["reject", "event_id", "concurrent", "source_sequence"] = "reject"
 
     def __post_init__(self) -> None:
         if not isinstance(self.object_types, tuple):

@@ -288,7 +288,7 @@ def build_server(toolbox: PixToolbox):
     @server.tool(
         name="pix_discover_ocdfg",
         description="Object-centric directly-follows graph of an OCEL handle, one "
-        "graph per requested object type. Filter the view by outgoing rank, distinct object support or focus activity. keep_activities protects incident edges. remainder returns hidden edges.",
+        "graph per requested object type. Use tie_policy=source_sequence only with per-Run source_id and sequence_number. Filter the view by outgoing rank, distinct object support or focus activity. keep_activities protects incident edges. remainder returns hidden edges.",
         annotations=read,
     )
     def pix_discover_ocdfg(
@@ -297,6 +297,7 @@ def build_server(toolbox: PixToolbox):
             list[str], Field(description="OCEL object types to include")
         ],
         max_items: MaxItems = None,
+        tie_policy: str = "reject",
         top_outgoing: int | None = None,
         min_objects: int = 1,
         focus: str | None = None,
@@ -307,6 +308,7 @@ def build_server(toolbox: PixToolbox):
             handle,
             object_types,
             max_items,
+            tie_policy=tie_policy,
             top_outgoing=top_outgoing,
             min_objects=min_objects,
             focus=focus,
