@@ -20,6 +20,42 @@ from pix.ocel import OCEL
 TRACE_OPERATOR_ID = "pix.reconstruct_traces"
 
 
+def _source_sequence(context, events):
+    """Observation order only. Pida restarts its counter for each Run."""
+    keys = {}
+    last = {}
+    scopes = {}
+    for event in events:
+        attrs = {a.name: a.value for a in event.attributes}
+        n, source = attrs.get("sequence_number"), attrs.get("source_id")
+        runs = {
+            r.object
+            for r in context.e2o_by_event[event.id]
+            if context.objects_by_id[r.object].type == "Run"
+        }
+        if (
+            not isinstance(source, str)
+            or not source.strip()
+            or type(n) not in (int, float)
+            or not 1 <= n < 2**53
+            or int(n) != n
+            or len(runs) != 1
+        ):
+            raise ValueError(
+                "Expected source_id, one Run and a positive exact sequence_number"
+            )
+        scope = (source, next(iter(runs)))
+        if scopes.setdefault(event.time, scope) != scope:
+            raise ValueError("Tied events belong to different source/run scopes")
+        keys[event.id] = int(n), scope
+    events.sort(key=lambda e: (e.time, keys[e.id][0]))
+    for event in events:
+        n, scope = keys[event.id]
+        if n <= last.get(scope, 0):
+            raise ValueError("Duplicate sequence or sequence conflicts with time")
+        last[scope] = n
+
+
 def _traces(
     context: ComputationContext,
     spec: TraceSpec,
@@ -47,6 +83,15 @@ def _traces(
             (context.events_by_id[event_id] for event_id in by_event),
             key=lambda event: (event.time, event.id),
         )
+        if spec.tie_policy == "source_sequence":
+            try:
+                _source_sequence(context, events)
+            except ValueError as exc:
+                return None, (
+                    ComputeIssue(
+                        "invalid_source_sequence", str(exc), ("object", obj.id)
+                    ),
+                )
         bounds = {}
         groups = {}
         group = -1
@@ -72,6 +117,18 @@ def _traces(
             )
         for previous, following in zip(events, events[1:]):
             if groups[previous.id] == groups[following.id]:
+                if spec.tie_policy == "source_sequence":
+                    if previous.time != following.time or any(
+                        bounds[e.id] != (e.time, e.time) for e in (previous, following)
+                    ):
+                        return None, (
+                            ComputeIssue(
+                                "invalid_source_sequence",
+                                "Overlapping intervals are not point ties",
+                                ("object", obj.id),
+                            ),
+                        )
+                    continue
                 if spec.tie_policy == "concurrent":
                     issues.append(
                         ComputeIssue(

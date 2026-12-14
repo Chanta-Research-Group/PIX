@@ -219,3 +219,65 @@ def test_invalid_input_is_not_an_empty_computed_graph():
 def test_request_requires_an_ocdfg_spec():
     with pytest.raises(TypeError):
         discover_ocdfg(shared_repeating_log(), None)
+
+
+def test_scoped_sequence_order_is_opt_in_and_fail_closed():
+    from pix.ocel import Attribute, EventAttr, ValueType
+
+    attrs = (
+        Attribute("source_id", ValueType.STRING),
+        Attribute("sequence_number", ValueType.FLOAT),
+    )
+
+    def event(eid, name, number, source="s", time=ORIGIN):
+        return Event(
+            eid,
+            name,
+            time,
+            (EventAttr("source_id", source), EventAttr("sequence_number", number)),
+        )
+
+    first = event("z", "start", 1.0)
+    last = event("a", "finish", 2.0)
+    log = OCEL(
+        event_types=tuple(EventType(name, attrs) for name in ("start", "finish")),
+        object_types=(ObjectType("Task"), ObjectType("Run")),
+        objects=(Object("t", "Task"), Object("r", "Run"), Object("r2", "Run")),
+        events=(last, first),
+        e2o=(
+            E2O("z", "t", "task"),
+            E2O("a", "t", "task"),
+            E2O("z", "r", "run"),
+            E2O("a", "r", "run"),
+        ),
+        o2o=(),
+    )
+    spec = OCDFGSpec(("Task",), tie_policy="source_sequence")
+    assert discover_ocdfg(log, OCDFGSpec(("Task",))).value is None
+    result = discover_ocdfg(log, spec)
+    (edge,) = result.value.graphs[0].edges
+    assert (edge.source_activity, edge.target_activity) == ("start", "finish")
+    assert (
+        result.computation_id
+        != discover_ocdfg(
+            log, OCDFGSpec(("Task",), tie_policy="event_id")
+        ).computation_id
+    )
+    for bad in (
+        replace(log, e2o=log.e2o[:-1]),
+        replace(log, e2o=log.e2o[:-1] + (E2O("a", "r2", "run"),)),
+        replace(log, events=(first, replace(last, attributes=()))),
+        replace(log, events=(first, event("a", "finish", 2.0, "other"))),
+        replace(log, events=(first, event("a", "finish", 1.0))),
+        replace(log, events=(first, event("a", "finish", 1.5))),
+        replace(
+            log,
+            events=(
+                first,
+                event("a", "finish", 2.0, time=ORIGIN - timedelta(seconds=1)),
+            ),
+        ),
+    ):
+        rejected = discover_ocdfg(bad, spec)
+        assert rejected.value is None
+        assert rejected.issues[0].code == "invalid_source_sequence"

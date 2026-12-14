@@ -202,6 +202,8 @@ def _align_scope(
     net: ObjectCentricPetriNet,
     spec: ObjectAlignmentSpec,
     digest: str,
+    *,
+    prefix: bool = False,
 ) -> ObjectAlignment:
     events = scope.events
     index = {event.event_id: i for i, event in enumerate(events)}
@@ -275,7 +277,7 @@ def _align_scope(
             return finish("search_limit", lower=cost)
         settled.add(state)
         consumed, marking = state
-        if consumed == full and marking == net.final_marking:
+        if consumed == full and (prefix or marking == net.final_marking):
             return finish("optimal", state, cost, cost)
         bindings = enumerate_enabled_bindings(
             net, marking, max_bindings=spec.max_bindings
@@ -403,6 +405,24 @@ def align_object_log(
     A proven unreachable result completes the search; bounded searches return
     PARTIAL with scope coverage and a lower bound, not an invented fitness.
     """
+    return _joint(log, net, spec, prefix=False)
+
+
+def align_object_prefix(
+    log: OCEL | ComputationContext,
+    net: ObjectCentricPetriNet,
+    spec: ObjectAlignmentSpec,
+) -> ComputationResult[ObjectAlignment]:
+    """Minimum deviation to any reachable marking consuming the observed cut.
+
+    No final-marking requirement or guarantee of future completability.
+    Even an optimal witness is PARTIAL for the still open execution.
+    """
+    return _joint(log, net, spec, prefix=True)
+
+
+def _joint(log, net, spec, *, prefix):
+    operator = "pix.align_object_prefix" if prefix else OBJECT_ALIGNMENT_OPERATOR_ID
     if not isinstance(net, ObjectCentricPetriNet):
         raise TypeError("net must be an ObjectCentricPetriNet")
     if not isinstance(spec, ObjectAlignmentSpec):
@@ -412,7 +432,7 @@ def align_object_log(
     context, issues = _prepare(log)
     if context is None:
         return _result(
-            OBJECT_ALIGNMENT_OPERATOR_ID,
+            operator,
             None,
             request,
             ComputeStatus.INVALID_INPUT,
@@ -427,7 +447,7 @@ def align_object_log(
     )
     if scope is None:
         return _result(
-            OBJECT_ALIGNMENT_OPERATOR_ID,
+            operator,
             context,
             request,
             ComputeStatus.UNAVAILABLE,
@@ -437,14 +457,14 @@ def align_object_log(
     model_issues = validate_object_model_scope(net, scope, spec.object_types)
     if model_issues:
         return _result(
-            OBJECT_ALIGNMENT_OPERATOR_ID,
+            operator,
             context,
             request,
             ComputeStatus.INVALID_INPUT,
             None,
             scope_issues + model_issues,
         )
-    alignment = _align_scope(scope, net, spec, digest)
+    alignment = _align_scope(scope, net, spec, digest, prefix=prefix)
     limited = alignment.status in ("search_limit", "binding_limit")
     issues = scope_issues + (
         ()
@@ -457,11 +477,19 @@ def align_object_log(
             ),
         )
     )
+    if prefix:
+        issues += (
+            ComputeIssue(
+                "open_prefix",
+                "Open cut; final marking and future completion are unresolved",
+                ("scope", spec.scope),
+            ),
+        )
     return _result(
-        OBJECT_ALIGNMENT_OPERATOR_ID,
+        operator,
         context,
         request,
-        ComputeStatus.PARTIAL if limited else ComputeStatus.COMPUTED,
+        ComputeStatus.PARTIAL if limited or prefix else ComputeStatus.COMPUTED,
         alignment,
         issues,
     )
@@ -469,6 +497,7 @@ def align_object_log(
 
 __all__ = (
     "OBJECT_ALIGNMENT_OPERATOR_ID",
+    "align_object_prefix",
     "align_object_log",
     "build_object_event_scope",
     "validate_object_model_scope",

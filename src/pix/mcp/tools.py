@@ -389,6 +389,13 @@ class PixToolbox:
             ],
             "model_formats": ["PNML", "PTML", "BPMN", "PIX model JSON"],
             "operators": {
+                "pix_task_paths": "pix.mcp.call_log.task_paths",
+                "pix_open_calls": "pix.mcp.call_log.import_calls",
+                "pix_analyze_recovery": "pix.compute.recovery.measure_attempts",
+                "pix_diagnose": "pix.intelligence.diagnostics.compare",
+                "pix_object_performance": "pix.object_centric.performance.measure_performance",
+                "pix_analyze_handover": "pix.compute.handover.discover_handover",
+                "pix_detect_drift": "pix.case_centric.advanced.detect_bose_drift",
                 "pix_open_log": "pix.io.import_log",
                 "pix_project_cases": "pix.object_centric.project_object_cases",
                 "pix_filter": "pix.case_centric.filtering.filter_case_log",
@@ -419,6 +426,166 @@ class PixToolbox:
                 "Python API, or treat the result as unavailable.",
             ],
         }
+
+    @_tool
+    def open_calls(self, path, *, tool_starts: bool = False):
+        from pix.mcp.call_log import import_calls
+
+        source = self._input_path(path)
+        with source.open(encoding="utf-8") as stream:
+            log = import_calls(stream, tool_starts=tool_starts)
+        entry = self._store(
+            "ocel",
+            log.ocel,
+            {
+                "tool": "pix_open_calls",
+                "tool_starts": tool_starts,
+                "source": log.source,
+                "path": str(source),
+            },
+            calls=log,
+        )
+        return dict(
+            self._describe(entry),
+            status="computed",
+            attempts=len(log.attempts),
+            tool_starts=tool_starts,
+        )
+
+    def _call_log(self, handle):
+
+        log = self._get(handle, "ocel").extra.get("calls")
+        if log is None:
+            raise ValueError("requires pix_open_calls handle")
+        return log
+
+    def _calls(self, handle):
+        from pix.compute.recovery import measure_attempts
+
+        return measure_attempts(self._call_log(handle))
+
+    @_tool
+    def task_paths(self, handle):
+        from pix.mcp.call_log import task_paths
+
+        data = self._call_log(handle)
+        entry = self._store(
+            "case_log",
+            task_paths(data),
+            {
+                "tool": "pix_task_paths",
+                "source": data.source,
+                "order": "observed start time, not causation",
+            },
+        )
+        return dict(self._describe(entry), status="computed")
+
+    @_tool
+    def analyze_recovery(self, handle, max_items=None):
+        measures = self._calls(handle)
+        rows, truncated = _cap(measures, self._limit(max_items))
+        return dict(
+            status="computed",
+            total=len(measures),
+            rows=_json(rows),
+            truncated=truncated,
+        )
+
+    @_tool
+    def diagnose(
+        self,
+        handle,
+        metric,
+        threshold,
+        minimum,
+        baseline=None,
+        delta=False,
+        max_items=None,
+    ):
+        from pix.intelligence.diagnostics import compare
+        from pix.intelligence.recommendations import recommend
+        from pix.intelligence.rules import Rule
+
+        rule = Rule(metric, threshold, minimum, delta)
+        if delta and baseline is None:
+            raise ValueError("delta requires a baseline")
+        current = self._calls(handle)
+        previous = self._calls(baseline) if baseline is not None else ()
+        findings = compare(current, rule, previous)
+        rows, truncated = _cap(findings, self._limit(max_items))
+        keys = {(c.server, c.tool) for c in current}
+        unmatched = sum((b.server, b.tool) not in keys for b in previous)
+        return dict(
+            status="computed",
+            total=len(findings),
+            baseline_only=unmatched,
+            findings=_json(rows),
+            candidates=[c for f in rows for c in recommend(f)],
+            truncated=truncated,
+        )
+
+    @_tool
+    def object_performance(self, handle):
+        from pix.object_centric.performance import measure_performance
+
+        result = measure_performance(self._get(handle, "ocel").value)
+        payload = _envelope(result, self.default_max_items)
+        if result.value:
+            payload["summaries"] = [
+                {
+                    f.name: _json(getattr(s, f.name))
+                    for f in fields(s)
+                    if f.name != "samples"
+                }
+                for s in result.value.summaries
+            ]
+        return payload
+
+    @_tool
+    def handover(self, handle, actor_type, carrier_type, max_items=None):
+        from pix.compute.handover import discover_handover
+        from pix.contracts.handover import HandoverSpec
+
+        limit = self._limit(max_items)
+        result = discover_handover(
+            self._get(handle, "ocel").value,
+            HandoverSpec(
+                actor_object_type=actor_type, carrier_object_type=carrier_type
+            ),
+        )
+        payload = _envelope(result, limit)
+        if result.value:
+            edges, truncated = _cap(result.value.edges, limit)
+            payload.update(
+                edges=_json(edges),
+                truncated=truncated,
+                total=len(result.value.edges),
+                unmatched_sends=len(result.value.unmatched_sends),
+                unmatched_receives=len(result.value.unmatched_receives),
+            )
+        return payload
+
+    @_tool
+    def drift(self, handle, sublog_size, window_size, max_items=None):
+        from pix.case_centric.advanced import BoseDriftSpec, detect_bose_drift
+
+        limit = self._limit(max_items)
+        result = detect_bose_drift(
+            self._case_log(handle),
+            BoseDriftSpec(sublog_size=sublog_size, window_size=window_size),
+        )
+        payload = _envelope(result, limit)
+        if result.value:
+            windows, truncated = _cap(result.value.windows, limit)
+            payload.update(
+                windows=_json(windows),
+                total=len(result.value.windows),
+                truncated=truncated,
+                selected_boundaries=_json(result.value.selected_boundaries),
+                adjustment=result.value.p_value_adjustment,
+                omitted_cases=len(result.value.omitted_case_ids),
+            )
+        return payload
 
     @_tool
     def open_log(
@@ -799,6 +966,13 @@ class PixToolbox:
         handle: str,
         object_types: list[str],
         max_items: int | None = None,
+        *,
+        tie_policy: str = "reject",
+        top_outgoing: int | None = None,
+        min_objects: int = 1,
+        focus: str | None = None,
+        keep_activities: list[str] | None = None,
+        remainder: bool = False,
     ) -> dict[str, object]:
         """Object-centric DFG: one directly-follows graph per object type."""
         from pix.api import OCDFGSpec, discover_ocdfg
@@ -809,23 +983,30 @@ class PixToolbox:
             raise ToolError(
                 "invalid_argument", "object_types must name at least one type"
             )
-        result = discover_ocdfg(entry.value, OCDFGSpec(tuple(object_types)))
+        result = discover_ocdfg(
+            entry.value, OCDFGSpec(tuple(object_types), tie_policy=tie_policy)
+        )
         payload = _envelope(result, limit)
         if result.value is None:
             return payload
+        from pix.object_centric.focus import focus_edges
+
         graphs = []
+        labels = {a.activity for g in result.value.graphs for a in g.activities}
+        if (focus is not None and focus not in labels) or set(
+            keep_activities or ()
+        ) - labels:
+            raise ToolError("invalid_argument", "unknown activity")
         for graph in result.value.graphs:
-            edges, truncated = _cap(
-                sorted(
-                    graph.edges,
-                    key=lambda edge: (
-                        -edge.event_pair_count,
-                        edge.source_activity,
-                        edge.target_activity,
-                    ),
-                ),
-                limit,
+            view = focus_edges(
+                graph,
+                top_outgoing=top_outgoing,
+                min_objects=min_objects,
+                focus=focus,
+                keep_activities=tuple(keep_activities or ()),
+                remainder=remainder,
             )
+            edges, truncated = _cap(view.edges, limit)
             graphs.append(
                 {
                     "object_type": graph.object_type,
@@ -842,6 +1023,20 @@ class PixToolbox:
                     "starts": _json(graph.starts[:limit]),
                     "ends": _json(graph.ends[:limit]),
                     "edge_count": len(graph.edges),
+                    "view": dict(
+                        top_outgoing=top_outgoing,
+                        min_objects=min_objects,
+                        focus=focus,
+                        keep_activities=keep_activities or [],
+                        remainder=remainder,
+                        selected_edges=view.eligible,
+                        hidden_edges=len(graph.edges) - view.eligible,
+                        selected_pairs=view.shown_pairs,
+                        total_pairs=view.total_pairs,
+                        objects_with_edges=view.total_objects,
+                        selected_objects=view.shown_objects,
+                        returned_pairs=sum(e.event_pair_count for e in edges),
+                    ),
                     "edges": [
                         {
                             "source": edge.source_activity,

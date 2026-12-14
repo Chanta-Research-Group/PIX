@@ -290,3 +290,84 @@ def test_object_binding_limit_preserves_unknown_cost():
     assert result.status.value == "partial"
     assert result.value.status == "binding_limit" and result.value.cost is None
     assert result.value.coverage.limited_scopes == 1
+
+
+def test_joint_monitor_distinguishes_prefix_from_forced_close():
+    from pix.api import OCDFGSpec, discover_ocdfg
+    from pix.object_centric.online import ObjectMonitor
+
+    log, net = object_input()
+    monitor = ObjectMonitor(
+        replace(log, events=(), e2o=()), object_types=PROFILE.object_types
+    )
+    for event in sorted(log.events, key=lambda e: e.time):
+        refs = [r for r in log.e2o if r.event == event.id]
+        if event.id == "verify":
+            prefix = monitor.alignment(net, PROFILE)
+            assert prefix.status.value == "partial" and prefix.value.cost == 0
+            assert result_from_json(result_json_bytes(prefix)) == prefix
+            assert monitor.alignment(net, PROFILE, closed=True).value.cost == 1
+            limited = monitor.alignment(net, replace(PROFILE, max_states=1))
+            assert limited.value.cost is None
+            restored = ObjectMonitor(
+                monitor.checkpoint(), object_types=PROFILE.object_types
+            )
+            assert restored.edges() == monitor.edges()
+            assert restored.alignment(net, PROFILE) == prefix
+        assert monitor.ingest(event, refs)
+        assert not monitor.ingest(event, refs)
+        batch = discover_ocdfg(monitor.checkpoint(), OCDFGSpec(PROFILE.object_types))
+        assert [
+            (
+                e.object_type,
+                e.source,
+                e.target,
+                e.occurrences,
+                e.unique_objects,
+                e.event_pairs,
+            )
+            for e in monitor.edges()
+        ] == sorted(
+            (
+                e.object_type,
+                e.source_activity,
+                e.target_activity,
+                e.occurrence_count,
+                e.unique_object_count,
+                e.event_pair_count,
+            )
+            for layer in batch.value.graphs
+            for e in layer.edges
+        )
+    assert monitor.alignment(net, PROFILE, closed=True) == align_object_log(
+        log, net, PROFILE
+    )
+    before = monitor.checkpoint()
+    with pytest.raises(ValueError):
+        monitor.ingest(
+            replace(event, id="late"), [replace(r, event="late") for r in refs]
+        )
+    assert before == monitor.checkpoint()
+
+
+def test_shared_pairs_and_repeated_edges_match_every_batch_prefix():
+    from pix.api import OCDFGSpec, discover_ocdfg
+    from pix.object_centric.online import ObjectMonitor
+
+    log, _ = object_input()
+    mon = ObjectMonitor(
+        replace(log, events=(), e2o=()), object_types=PROFILE.object_types
+    )
+    for n in range(1, 13):
+        e = replace(
+            log.events[0], id=str(n), time=log.events[0].time + timedelta(seconds=n)
+        )
+        refs = [E2O(e.id, obj, "uses") for obj in EXAMPLE["ARTIFACTS"]]
+        mon.ingest(e, refs + [replace(refs[0], qualifier="also")])
+        batch = discover_ocdfg(mon.checkpoint(), OCDFGSpec(PROFILE.object_types))
+        if n > 1:
+            (edge,) = mon.edges()
+            (reference,) = batch.value.graphs[0].edges
+            assert edge.occurrences == reference.occurrence_count == 2 * (n - 1)
+            assert edge.event_pairs == reference.event_pair_count == n - 1
+            assert edge.unique_objects == reference.unique_object_count == 2

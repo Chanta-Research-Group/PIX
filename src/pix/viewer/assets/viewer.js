@@ -73,6 +73,14 @@
     const saveButton = button("Save SVG", download, "Download current graph view as SVG");
     saveButton.disabled = true;
     if (!isModel) controls.append(unitLabel);
+    const density = el("select", {"aria-label":"Outgoing paths per object type and source"});
+    if (source.kind === "ocdfg") {
+      for (const [value,label] of [["all","All paths"],["1","Top 1 per source"],["2","Top 2 per source"],["rest","Outside top 2"]])
+        density.append(el("option", {value}, label));
+      density.value = "all";
+      density.addEventListener("change", applyVisibility);
+      controls.append(density);
+    }
     controls.append(button("Fit", fit, "Fit all nodes (0)"), button("Readable", readable, "Show labels at their designed size; pan to explore the full graph"), button("−", () => zoom(1.25), "Zoom out (−)"), button("+", () => zoom(0.8), "Zoom in (+)"), button("Reset", reset, "Show all types, clear selection and fit"), saveButton);
     const status = el("div", {class: "pix-status", role: "status", "aria-live": "polite"}, "Computing layout…");
     toolbar.append(controls, status);
@@ -136,16 +144,29 @@
       view = {x: view.x + view.width * ax * (1 - actual), y: view.y + view.height * ay * (1 - actual), width, height: view.height * actual};
       updateView();
     }
-    function reset() { hidden.clear(); filters.forEach(input => {input.checked = true;}); unit = isModel ? null : "event_pairs"; select.value = unit; selected = null; applyVisibility(); updateLabels(); showOverview(); fit(); }
-    function updateStatus() { status.textContent = `${source.nodes.length} ${isModel ? "model nodes" : "activities"} · ${L.visibleEdges(source, hidden).length} of ${source.edges.length} ${isModel ? "arcs" : "edges"} visible · ${source.edges.filter(edge => hidden.has(edge.object_type)).length} hidden`; }
+    function reset() { density.value = "all"; hidden.clear(); filters.forEach(input => {input.checked = true;}); unit = isModel ? null : "event_pairs"; select.value = unit; selected = null; applyVisibility(); updateLabels(); showOverview(); fit(); }
+    let visible = new Set();
+    function updateStatus() { status.textContent = `${source.nodes.length} ${isModel ? "model nodes" : "activities"} · ${visible.size} of ${source.edges.length} ${isModel ? "arcs" : "edges"} visible · ${source.edges.length - visible.size} hidden`; }
     function applyVisibility() {
+      const list = L.visibleEdges(source, hidden);
+      const rank = new Map();
+      const filtered = source.kind === "ocdfg" && density.value !== "all";
+      if (filtered) list.sort((a,b) => L.edgeCount(b,unit)-L.edgeCount(a,unit) ||
+        (nodeMap.get(a.target).label < nodeMap.get(b.target).label ? -1 : nodeMap.get(a.target).label > nodeMap.get(b.target).label ? 1 : 0));
+      visible = new Set(list.filter(e => {
+        if (!filtered) return true;
+        const key = JSON.stringify([e.object_type,e.source]);
+        const n = (rank.get(key) || 0) + 1;
+        rank.set(key,n);
+        return density.value === "rest" ? n > 2 : n <= Number(density.value);
+      }).map(e => e.id));
       edgeEls.forEach((node, id) => {
-        const hide = hidden.has(edgeMap.get(id).object_type);
+        const hide = !visible.has(id);
         node.toggleAttribute("hidden", hide);
         node.setAttribute("tabindex", hide ? "-1" : "0");
         node.setAttribute("aria-hidden", String(hide));
       });
-      if (selected?.kind === "edge" && hidden.has(edgeMap.get(selected.id).object_type)) { selected = null; showOverview(); }
+      if (selected?.kind === "edge" && !visible.has(selected.id)) { selected = null; showOverview(); }
       updateSelection(); updateStatus();
     }
     function updateSelection() {
@@ -279,13 +300,13 @@
       copy.setAttribute("viewBox", `-32 -32 ${graphWidth + 64} ${graphHeight + 64}`);
       copy.removeAttribute("tabindex"); copy.removeAttribute("class"); copy.setAttribute("style", "background:#f7f8f6");
       const style = svgEl("style"); style.textContent = document.querySelector("style")?.textContent || ""; copy.prepend(style);
-      const metadata = svgEl("metadata", {}, JSON.stringify(isModel ? {model_digest: source.model_digest, origin: source.origin, source_computation_id: source.source_computation_id, hidden_object_types: [...hidden], selection: selected, model_notes: source.notes} : {source_digest: source.source_digest, computation_id: source.computation_id, counting_unit: unit, hidden_object_types: [...hidden], selection: selected, analysis_notes: source.notes}));
+      const metadata = svgEl("metadata", {}, JSON.stringify(isModel ? {model_digest: source.model_digest, origin: source.origin, source_computation_id: source.source_computation_id, hidden_object_types: [...hidden], selection: selected, model_notes: source.notes} : {source_digest: source.source_digest, computation_id: source.computation_id, counting_unit: unit, outgoing_paths: density.value, hidden_object_types: [...hidden], selection: selected, analysis_notes: source.notes}));
       copy.append(metadata);
       const xml = new XMLSerializer().serializeToString(copy);
       const url = URL.createObjectURL(new Blob([xml], {type: "image/svg+xml;charset=utf-8"}));
       const link = el("a", {href: url, download: isModel ? "pix-process-model.svg" : "pix-process-graph.svg"}); document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
-    select.addEventListener("change", () => { unit = select.value; updateLabels(); });
+    select.addEventListener("change", () => { unit = select.value; updateLabels(); applyVisibility(); });
     svg.addEventListener("wheel", event => {
       event.preventDefault(); const rect = svg.getBoundingClientRect();
       zoom(Math.exp(Math.max(-200, Math.min(200, event.deltaY)) * .003), (event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height);

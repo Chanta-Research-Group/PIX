@@ -12,7 +12,7 @@ check_core_dependencies = runpy.run_path(
 )["check_core_dependencies"]
 
 TZDATA = 'tzdata>=2024.1; sys_platform == "win32"'
-PIX = ("pix", "0.5.1")
+PIX = ("pix", "0.5.2")
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
@@ -39,7 +39,7 @@ def test_mcp_extra_is_optional_only():
 def test_marker_whitespace_and_quotes_do_not_change_contract():
     result = check_core_dependencies(
         ["tzdata >= 2024.1 ; sys_platform=='win32'"],
-        [("TZDATA", "2024.1"), ("PIX", "0.5.1")],
+        [("TZDATA", "2024.1"), ("PIX", "0.5.2")],
         "win32",
     )
     assert result["expected_distributions"] == ["pix", "tzdata"]

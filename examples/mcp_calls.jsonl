@@ -1,0 +1,4 @@
+{"event_id": "1", "client_id": "pc", "session_id": "s", "task_id": "t", "server_id": "server", "tool_name": "search", "call_id": "a", "activity": "tool_started", "timestamp": "2026-01-01T00:00:01Z"}
+{"event_id": "2", "client_id": "pc", "session_id": "s", "task_id": "t", "server_id": "server", "tool_name": "search", "call_id": "a", "activity": "tool_timeout", "timestamp": "2026-01-01T00:00:02Z"}
+{"event_id": "3", "client_id": "pc", "session_id": "s", "task_id": "t", "server_id": "server", "tool_name": "search", "call_id": "b", "activity": "tool_started", "timestamp": "2026-01-01T00:00:03Z", "retry_of": "a"}
+{"event_id": "5", "client_id": "pc", "session_id": "s", "task_id": "t", "server_id": "server", "tool_name": "search", "call_id": "b", "activity": "tool_completed", "timestamp": "2026-01-01T00:00:05Z", "retry_of": "a"}

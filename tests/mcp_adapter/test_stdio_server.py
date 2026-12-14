@@ -14,6 +14,13 @@ from mcp import ClientSession  # noqa: E402
 from mcp.client.stdio import StdioServerParameters, stdio_client  # noqa: E402
 
 EXPECTED_TOOLS = {
+    "pix_task_paths",
+    "pix_open_calls",
+    "pix_analyze_recovery",
+    "pix_diagnose",
+    "pix_object_performance",
+    "pix_analyze_handover",
+    "pix_detect_drift",
     "pix_capabilities",
     "pix_open_log",
     "pix_project_cases",
@@ -46,6 +53,9 @@ def payload(result) -> dict:
 
 
 async def session_run(root: Path) -> dict:
+    (root / "calls.jsonl").write_bytes(
+        (Path(__file__).resolve().parents[2] / "examples/mcp_calls.jsonl").read_bytes()
+    )
     src = Path(__file__).resolve().parents[2] / "src"
     params = StdioServerParameters(
         command=sys.executable,
@@ -56,6 +66,28 @@ async def session_run(root: Path) -> dict:
         async with ClientSession(read, write) as session:
             await session.initialize()
             listed = await session.list_tools()
+            calls = payload(
+                await session.call_tool("pix_open_calls", {"path": "calls.jsonl"})
+            )
+            h = calls["handle"]
+            paths = payload(await session.call_tool("pix_task_paths", {"handle": h}))
+            assert paths["events"] == 2
+            diag = payload(
+                await session.call_tool(
+                    "pix_diagnose",
+                    {
+                        "handle": h,
+                        "metric": "retry_rate",
+                        "threshold": 0.1,
+                        "minimum": 1,
+                    },
+                )
+            )
+            assert diag["findings"][0]["status"] == "supported"
+            recovery = payload(
+                await session.call_tool("pix_analyze_recovery", {"handle": h})
+            )
+            assert recovery["rows"][0]["recovered"] == 1
             opened = payload(
                 await session.call_tool(
                     "pix_open_log",
