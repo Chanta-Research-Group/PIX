@@ -288,7 +288,7 @@ def build_server(toolbox: PixToolbox):
     @server.tool(
         name="pix_discover_ocdfg",
         description="Object-centric directly-follows graph of an OCEL handle, one "
-        "graph per requested object type.",
+        "graph per requested object type. Filter the view by outgoing rank, distinct object support or focus activity. keep_activities protects incident edges. remainder returns hidden edges.",
         annotations=read,
     )
     def pix_discover_ocdfg(
@@ -297,8 +297,22 @@ def build_server(toolbox: PixToolbox):
             list[str], Field(description="OCEL object types to include")
         ],
         max_items: MaxItems = None,
+        top_outgoing: int | None = None,
+        min_objects: int = 1,
+        focus: str | None = None,
+        keep_activities: list[str] | None = None,
+        remainder: bool = False,
     ) -> dict[str, Any]:
-        return toolbox.discover_ocdfg(handle, object_types, max_items)
+        return toolbox.discover_ocdfg(
+            handle,
+            object_types,
+            max_items,
+            top_outgoing=top_outgoing,
+            min_objects=min_objects,
+            focus=focus,
+            keep_activities=keep_activities,
+            remainder=remainder,
+        )
 
     @server.tool(
         name="pix_case_performance",
@@ -411,11 +425,11 @@ def build_server(toolbox: PixToolbox):
 
     @server.tool(
         name="pix_open_calls",
-        description="Import strict mcp-calls/1 JSONL into an OCEL handle. No raw requests, responses or credentials.",
+        description="Import strict mcp-calls/1 JSONL into an OCEL handle. Set tool_starts=true to project observed starts as [server,tool] activities. No raw requests, responses or credentials.",
         annotations=session,
     )
-    def pix_open_calls(path: str) -> dict[str, Any]:
-        return toolbox.open_calls(path)
+    def pix_open_calls(path: str, tool_starts: bool = False) -> dict[str, Any]:
+        return toolbox.open_calls(path, tool_starts=tool_starts)
 
     @server.tool(
         name="pix_analyze_recovery",

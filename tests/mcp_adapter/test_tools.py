@@ -236,6 +236,26 @@ def test_ocel_projection_and_ocdfg(tmp_path: Path, native_log) -> None:
     graph = toolbox.discover_ocdfg(opened["handle"], ["Order", "Package"])
     assert graph["status"] == "computed"
     assert [g["object_type"] for g in graph["graphs"]] == ["Order", "Package"]
+
+    def select(**options):
+        return toolbox.discover_ocdfg(opened["handle"], ["Order"], **options)["graphs"][
+            0
+        ]
+
+    main = select(top_outgoing=1)
+    other = select(top_outgoing=1, remainder=True)
+    assert main["view"]["selected_edges"] == 2
+    assert other["view"]["selected_edges"] == 1
+    assert (
+        main["view"]["selected_pairs"] + other["view"]["selected_pairs"]
+        == main["view"]["total_pairs"]
+    )
+    assert len(select(min_objects=100, keep_activities=["Ship"])["edges"]) == 2
+    assert len(select(focus="Pack")["edges"]) == 2
+    assert len(select()["edges"]) == 3
+    assert "error" in toolbox.discover_ocdfg(
+        opened["handle"], ["Order"], top_outgoing=0
+    )
     projected = toolbox.project_cases(opened["handle"], "Order")
     assert projected["cases"] == 3
     assert {("Create", "Pack", "Ship"), ("Create", "Ship")} == variants_of(

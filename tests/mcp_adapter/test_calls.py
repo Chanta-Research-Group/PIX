@@ -169,3 +169,19 @@ def test_drift_and_handover(tmp_path):
     ).ocel
     entry = box._store("ocel", log, {})
     assert box.handover(entry.handle, "actor", "message")["edges"][0]["link_count"] == 1
+
+
+def test_tool_start_view(tmp_path):
+    lines = SAMPLE + [row(6, "c", "started", tool_name="write")]
+    (tmp_path / "calls.jsonl").write_text("\n".join(lines))
+    box = PixToolbox([tmp_path])
+    opened = box.open_calls("calls.jsonl", tool_starts=True)
+    assert opened["events"] == 3
+    h = opened["handle"]
+    graph = box.discover_ocdfg(h, ["Task"])["graphs"][0]
+    assert {e["target"] for e in graph["edges"]} == {
+        '["server","search"]',
+        '["server","write"]',
+    }
+    assert box.analyze_recovery(h)["rows"][0]["recovered"] == 1
+    assert box.open_calls("calls.jsonl")["events"] == 5

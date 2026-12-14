@@ -127,6 +127,50 @@
     const zoomOut = button("−", () => zoom(1.25), {title: "Zoom out (−)", "aria-label": "Zoom out"});
     const zoomIn = button("+", () => zoom(0.8), {title: "Zoom in (+)", "aria-label": "Zoom in"});
     const save = button("Save SVG", download);
+    // Keep all evidence and totals in the document. Only relayout the selected edges.
+    const ocControls = html("span", {class:"pv-oc-controls"});
+    const layer = html("select", {"aria-label":"OCDFG object type"});
+    const density = html("select", {"aria-label":"OCDFG outgoing paths"});
+    const metric = html("select", {"aria-label":"OCDFG ranking unit"});
+    const ocPanel = source.panels.find(p => p.id === "oc-dfg" && p.kind === "graph" &&
+      p.edges.every(e => e.details?.some(f => f.name === "object_type") &&
+        ["event_pairs","objects","occurrences"].every(key => e.metrics?.some(m => m.name === key))));
+    function layerOf(edge) { return edge.details.find(f => f.name === "object_type").value; }
+    function weight(edge) { return edge.metrics.find(m => m.name === metric.value).value; }
+    if (ocPanel) {
+      const types = [...new Set(ocPanel.edges.map(layerOf))].sort();
+      layer.append(html("option", {value:""}, "All object types"));
+      types.forEach(type => layer.append(html("option", {value:type}, type)));
+      for (const [value,label] of [["all","All paths"],["1","Top 1 per source"],["2","Top 2 per source"],["rest","Outside top 2"]])
+        density.append(html("option", {value}, label));
+      for (const [value,label] of [["event_pairs","Event pairs"],["objects","Distinct objects"],["occurrences","Occurrences"]])
+        metric.append(html("option", {value}, label));
+      layer.value = ""; density.value = "all"; metric.value = "event_pairs";
+      for (const input of [layer,density,metric]) {
+        input.addEventListener("change", () => { renderPromise = selectPanel(ocPanel.id); renderPromise.catch(() => {}); });
+        ocControls.append(input);
+      }
+      tools.append(ocControls);
+    }
+    function ocView(panel) {
+      if (panel !== ocPanel || (!layer.value && density.value === "all")) return panel;
+      const scoped = panel.edges.filter(e => !layer.value || layerOf(e) === layer.value);
+      const rank = new Map(), labels = new Map(panel.nodes.map(n => [n.id,n.label]));
+      const edges = scoped.slice().sort((a,b) => weight(b)-weight(a) ||
+        (labels.get(a.target) < labels.get(b.target) ? -1 : labels.get(a.target) > labels.get(b.target) ? 1 : 0))
+        .filter(e => {
+          const key = JSON.stringify([layerOf(e),e.source]);
+          const n = (rank.get(key) || 0) + 1;
+          rank.set(key,n);
+          return density.value === "rest" ? n > 2 : density.value === "all" || n <= Number(density.value);
+        });
+      const used = new Set(edges.flatMap(e => [e.source,e.target]));
+      const mass = list => list.reduce((s,e) => s + e.metrics.find(m => m.name === "event_pairs").value,0);
+      const mode = density.value === "rest" ? "Outside top 2" : density.value === "all" ? "All" : "Top " + density.value;
+      const note = `${layer.value || "All types"} · ${mode} per source by ${metric.value} · ${edges.length}/${panel.edges.length} edges · ${mass(edges)}/${mass(scoped)} event pairs summed in scope · node totals unchanged`;
+      currentNotes.push(note);
+      return {...panel,description:note + ". " + (panel.description || ""),edges,nodes:panel.nodes.filter(n => used.has(n.id))};
+    }
     tools.append(search, searchStatus, fitButton, readableButton, zoomOut, zoomIn, save);
     toolbar.append(panelTitle, tools);
     const warning = html("div", {class: "pv-warning", role: "status"});
@@ -953,7 +997,14 @@
       workspace.setAttribute("aria-labelledby", tabs.get(id).id); overview();
       [fitButton, readableButton, zoomOut, zoomIn, save].forEach(node => { node.disabled = true; });
       try {
-        if (panel.kind === "graph") await renderGraph(panel, token);
+        ocControls.hidden = panel !== ocPanel;
+        if (panel.kind === "graph") {
+          current = ocView(panel);
+          if (current !== panel && !current.edges.length) {
+            limitMessage("No edges in this view. Choose All paths or another object type.");
+            setStatus("No edges shown");
+          } else await renderGraph(current, token);
+        }
         else if (panel.kind === "matrix") renderMatrix(panel);
         else if (panel.kind === "chart") renderChart(panel);
         else if (panel.kind === "timeline") renderTimeline(panel);

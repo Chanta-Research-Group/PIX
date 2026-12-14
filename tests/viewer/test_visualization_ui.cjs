@@ -540,3 +540,18 @@ test('repeated diagnostics are summarized without discarding export evidence',as
   const svg=ui.exportSVG();assert.match(svg,/200 occurrences/);const data=JSON.parse(svg.match(/<metadata>(.*?)<\/metadata>/s)[1].replaceAll('&quot;','"').replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&'));
   assert.equal(data.issues.length,200);assert.deepEqual(JSON.parse(data.provenance[0].details[0].value)[199].at,[199]);
 });
+
+test('OCDFG shows the main paths and their complement without mutating evidence', async () => {
+  const host=container(), panel=graph({id:'oc-dfg',nodes:['A','B','C','D'].map(x=>node(x)),
+    edges:['B','C','D'].map((target,i)=>({...edge('e'+i,'A',target),details:[{name:'object_type',value:'Task'}],
+      metrics:['event_pairs','objects','occurrences'].map(name=>({name,value:3-i,unit:name}))}))});
+  const viewer=UI.mount(host,documentFor(panel)); await viewer.ready;
+  const density=host.querySelectorAll('select').find(x=>x.getAttribute('aria-label')==='OCDFG outgoing paths');
+  for (const [mode,n] of [['2',2],['rest',1]]) {
+    density.value=mode; density.dispatch('change');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.ok(host.textContent.includes(n+'/3 edges'));
+    assert.ok(viewer.exportSVG().includes(n+'/3 edges'));
+    assert.equal(panel.edges.length,3);
+  }
+});

@@ -428,20 +428,28 @@ class PixToolbox:
         }
 
     @_tool
-    def open_calls(self, path):
+    def open_calls(self, path, *, tool_starts: bool = False):
         from pix.mcp.call_log import import_calls
 
         source = self._input_path(path)
         with source.open(encoding="utf-8") as stream:
-            log = import_calls(stream)
+            log = import_calls(stream, tool_starts=tool_starts)
         entry = self._store(
             "ocel",
             log.ocel,
-            {"tool": "pix_open_calls", "source": log.source, "path": str(source)},
+            {
+                "tool": "pix_open_calls",
+                "tool_starts": tool_starts,
+                "source": log.source,
+                "path": str(source),
+            },
             calls=log,
         )
         return dict(
-            self._describe(entry), status="computed", attempts=len(log.attempts)
+            self._describe(entry),
+            status="computed",
+            attempts=len(log.attempts),
+            tool_starts=tool_starts,
         )
 
     def _call_log(self, handle):
@@ -958,6 +966,12 @@ class PixToolbox:
         handle: str,
         object_types: list[str],
         max_items: int | None = None,
+        *,
+        top_outgoing: int | None = None,
+        min_objects: int = 1,
+        focus: str | None = None,
+        keep_activities: list[str] | None = None,
+        remainder: bool = False,
     ) -> dict[str, object]:
         """Object-centric DFG: one directly-follows graph per object type."""
         from pix.api import OCDFGSpec, discover_ocdfg
@@ -972,19 +986,24 @@ class PixToolbox:
         payload = _envelope(result, limit)
         if result.value is None:
             return payload
+        from pix.object_centric.focus import focus_edges
+
         graphs = []
+        labels = {a.activity for g in result.value.graphs for a in g.activities}
+        if (focus is not None and focus not in labels) or set(
+            keep_activities or ()
+        ) - labels:
+            raise ToolError("invalid_argument", "unknown activity")
         for graph in result.value.graphs:
-            edges, truncated = _cap(
-                sorted(
-                    graph.edges,
-                    key=lambda edge: (
-                        -edge.event_pair_count,
-                        edge.source_activity,
-                        edge.target_activity,
-                    ),
-                ),
-                limit,
+            view = focus_edges(
+                graph,
+                top_outgoing=top_outgoing,
+                min_objects=min_objects,
+                focus=focus,
+                keep_activities=tuple(keep_activities or ()),
+                remainder=remainder,
             )
+            edges, truncated = _cap(view.edges, limit)
             graphs.append(
                 {
                     "object_type": graph.object_type,
@@ -1001,6 +1020,20 @@ class PixToolbox:
                     "starts": _json(graph.starts[:limit]),
                     "ends": _json(graph.ends[:limit]),
                     "edge_count": len(graph.edges),
+                    "view": dict(
+                        top_outgoing=top_outgoing,
+                        min_objects=min_objects,
+                        focus=focus,
+                        keep_activities=keep_activities or [],
+                        remainder=remainder,
+                        selected_edges=view.eligible,
+                        hidden_edges=len(graph.edges) - view.eligible,
+                        selected_pairs=view.shown_pairs,
+                        total_pairs=view.total_pairs,
+                        objects_with_edges=view.total_objects,
+                        selected_objects=view.shown_objects,
+                        returned_pairs=sum(e.event_pair_count for e in edges),
+                    ),
                     "edges": [
                         {
                             "source": edge.source_activity,

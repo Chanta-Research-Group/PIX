@@ -77,3 +77,34 @@ closed=True only on explicit completion to require the exact final marking.
 A search/binding limit leaves cost unknown. Only edge maintenance is incremental.
 Joint queries recompute bounded search. Memory grows with retained facts.
 Single writer, no distributed delivery or automatic monitoring service.
+
+## Reading a dense MCP call graph
+
+Start with one question and one object type. On the same client, adjacent
+calls can belong to unrelated tasks. A Session can also contain several tasks.
+Use Client and MCPServer layers to investigate shared resources separately.
+
+1. For lifecycle and duration, keep the default import. To see tool transitions
+   instead, call `pix_open_calls(path="mcp_calls.jsonl", tool_starts=true)`.
+   Each observed start becomes one activity labelled as a JSON pair
+   `[server_id,tool_name]`. End-only attempts have no start event in this
+   projection. Recovery uses the complete validated attempt records.
+2. Inspect object counts. Use `pix_discover_ocdfg(handle=H, object_types=["Task"], top_outgoing=2)`
+   when task IDs exist. Missing task links exclude those events from this layer.
+   Use Session only when session boundaries answer the question. For case
+   variants use `pix_task_paths` with complete task IDs and unambiguous starts.
+3. In the OCDFG viewer select a single layer and **Top 2 per source**, then
+   **Outside top 2**. Compare event pairs with distinct objects to distinguish
+   repeated retries from paths used by many tasks. Regenerate older HTML
+   exports to embed the updated viewer.
+4. In MCP, rank by descending distinct event pairs per source and type, breaking
+   ties by target label. Use `min_objects` to require distinct object support.
+   `keep_activities` protects incident edges in addition to the top paths.
+   Use exact activity labels from the result. Optional `focus` restricts the
+   final selection to incident edges. Repeat the same query with
+   `remainder=true` to inspect the complement, including rare paths.
+5. Compare `view.selected_pairs` to `view.total_pairs` per layer. The response
+   limit applies after selection. Check truncation and `view.returned_pairs`
+   before interpreting a partial listing. Activities and boundaries keep their
+   full counts. Filtering adds no shortcut edges. Observed order does not
+   establish causality, especially when calls overlap.

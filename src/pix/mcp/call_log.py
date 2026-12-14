@@ -72,7 +72,7 @@ def _row(line):
     return row
 
 
-def import_calls(lines):
+def import_calls(lines, *, tool_starts=False):
     records = {}
     for i, line in enumerate(lines, 1):
         try:
@@ -131,11 +131,18 @@ def import_calls(lines):
             raise ValueError("inconsistent metadata or duplicate lifecycle phase")
         dt = datetime.fromisoformat(r["timestamp"])
         pair[slot] = (dt, r["activity"])
+        if tool_starts and slot != "start":
+            continue
+        activity = (
+            json.dumps([server, tool], ensure_ascii=False, separators=(",", ":"))
+            if tool_starts
+            else r["activity"]
+        )
         event = "event:" + identity(eid)
         events.append(
             Event(
                 event,
-                r["activity"],
+                activity,
                 dt,
                 (EventAttr("tool_name", tool), EventAttr("server_id", server)),
             )
@@ -175,8 +182,11 @@ def import_calls(lines):
         Attribute("tool_name", ValueType.STRING),
         Attribute("server_id", ValueType.STRING),
     )
+    if tool_starts and not events:
+        raise ValueError("tool_starts requires observed starts")
+    types = {e.type for e in events} if tool_starts else STATES
     result = build(
-        event_types=[EventType(s, attrs) for s in sorted(STATES)],
+        event_types=[EventType(s, attrs) for s in sorted(types)],
         object_types=[
             ObjectType(k) for k in sorted({o.type for o in objects.values()})
         ],
@@ -188,7 +198,11 @@ def import_calls(lines):
     if result.ocel is None:
         raise ValueError("invalid OCEL relations")
     return CallLog(
-        result.ocel, tuple(attempts.values()), identity(["mcp-calls/1", records])
+        result.ocel,
+        tuple(attempts.values()),
+        identity(
+            ["mcp-calls/1/tool-starts" if tool_starts else "mcp-calls/1", records]
+        ),
     )
 
 
